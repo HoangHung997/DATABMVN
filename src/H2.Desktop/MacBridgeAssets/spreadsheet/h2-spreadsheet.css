@@ -1,0 +1,67 @@
+html,
+body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: #f5f7fa;
+  color: #0f172a;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.h2-shell {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-template-rows: 38px 1fr;
+  background: #ffffff;
+}
+
+.h2-toolbar {
+  display: grid;
+  grid-template-columns: auto auto minmax(160px, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 5px 8px;
+  border-bottom: 1px solid #d9dee8;
+  background: #f8fafc;
+  box-sizing: border-box;
+}
+
+.h2-toolbar button {
+  height: 27px;
+  min-width: 74px;
+  border: 1px solid #cbd5e1;
+  border-radius: 5px;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.h2-toolbar button:hover {
+  background: #eef2f7;
+}
+
+#workbookTitle,
+#stateText {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13px;
+}
+
+#workbookTitle {
+  color: #334155;
+}
+
+#stateText {
+  color: #2563eb;
+  text-align: right;
+}
+
+#luckysheet {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}

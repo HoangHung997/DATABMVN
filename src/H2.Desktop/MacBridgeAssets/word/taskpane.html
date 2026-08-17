@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>H2 Word Bridge</title>
+  <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+  <style>
+    html, body {
+      margin: 0;
+      min-height: 100%;
+      background: #ffffff;
+      color: #0f172a;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-size: 13px;
+    }
+    .pane {
+      display: grid;
+      gap: 10px;
+      padding: 12px;
+    }
+    .title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 650;
+    }
+    .title img {
+      width: 24px;
+      height: 24px;
+    }
+    .status {
+      padding: 9px;
+      border: 1px solid #d9dee8;
+      border-radius: 6px;
+      background: #f8fafc;
+      color: #334155;
+      min-height: 54px;
+      white-space: pre-wrap;
+    }
+    button {
+      min-height: 30px;
+      border: 1px solid #cbd5e1;
+      border-radius: 5px;
+      background: #ffffff;
+      color: #0f172a;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #eef2f7;
+    }
+  </style>
+</head>
+<body>
+  <div class="pane">
+    <div class="title">
+      <img src="./icon.ico" alt="">
+      <span>H2 Word Bridge</span>
+    </div>
+    <div id="status" class="status">Dang khoi dong...</div>
+    <button id="reconnectButton" type="button">Ket noi lai</button>
+  </div>
+  <script src="./taskpane.js"></script>
+</body>
+</html>

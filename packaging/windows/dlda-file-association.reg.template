@@ -1,0 +1,16 @@
+Windows Registry Editor Version 5.00
+
+; Replace {{INSTALL_DIR}} before importing.
+; This template is for installer use, not for runtime app code.
+
+[HKEY_CURRENT_USER\Software\Classes\.dlda]
+@="H2.Ver2.dlda"
+
+[HKEY_CURRENT_USER\Software\Classes\H2.Ver2.dlda]
+@="H2 Data Workbook"
+
+[HKEY_CURRENT_USER\Software\Classes\H2.Ver2.dlda\DefaultIcon]
+@="\"{{INSTALL_DIR}}\\H2.Desktop.exe\",0"
+
+[HKEY_CURRENT_USER\Software\Classes\H2.Ver2.dlda\shell\open\command]
+@="\"{{INSTALL_DIR}}\\H2.Desktop.exe\" \"%1\""
