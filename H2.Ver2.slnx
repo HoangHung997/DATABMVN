@@ -1,0 +1,19 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/H2.AppServices/H2.AppServices.csproj" />
+    <Project Path="src/H2.Core/H2.Core.csproj" />
+    <Project Path="src/H2.Desktop/H2.Desktop.csproj" />
+    <Project Path="src/H2.Documents/H2.Documents.csproj" />
+    <Project Path="src/H2.WindowsServices/H2.WindowsServices.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/H2.AppServices.Tests/H2.AppServices.Tests.csproj" />
+    <Project Path="tests/H2.Core.Tests/H2.Core.Tests.csproj" />
+    <Project Path="tests/H2.Desktop.Tests/H2.Desktop.Tests.csproj" />
+    <Project Path="tests/H2.Documents.Tests/H2.Documents.Tests.csproj" />
+    <Project Path="tests/H2.WindowsServices.Tests/H2.WindowsServices.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/H2.RealFileVerifier/H2.RealFileVerifier.csproj" />
+  </Folder>
+</Solution>
