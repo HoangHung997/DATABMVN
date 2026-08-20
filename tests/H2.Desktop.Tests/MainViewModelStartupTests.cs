@@ -625,6 +625,142 @@ public sealed class MainViewModelStartupTests
     }
 
     [Fact]
+    public void NativeGrid_EditRecalculatesCrossSheetAndTransitiveFormulaCachesInPlace()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "h2-desktop-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            string workbookPath = Path.Combine(root, "formula-dependencies.dlda");
+            CreateWorkbook(workbookPath, includeExtraSheet: true);
+            SetFormulaCache(
+                workbookPath,
+                "DL",
+                "B2",
+                "VLOOKUP(\"TenDuAn\",TTC!A2:C3,2,FALSE)",
+                "Project H2");
+            SetFormulaCache(workbookPath, "DL", "C2", "B2&\" / NEXT\"", "Project H2 / NEXT");
+            SetFormulaCache(workbookPath, "DL", "D2", "TTC!B2", "Project H2");
+            SetFormulaCache(workbookPath, "DL", "E2", "H2_UNSUPPORTED(TTC!B2)", "Legacy cache");
+
+            MainViewModel viewModel = new(new PlatformServiceSet(
+                new FakeWordIntegration(),
+                new UnsupportedFileAssociationService(),
+                new CommandOnlyHotkeyService(),
+                new TraceAppLogger()));
+            viewModel.LoadWorkbook(workbookPath);
+            viewModel.SelectSheet("DL");
+            SpreadsheetCellViewModel lookupCell = viewModel.SpreadsheetRows[0].Cells[1];
+            SpreadsheetCellViewModel downstreamCell = viewModel.SpreadsheetRows[0].Cells[2];
+            SpreadsheetCellViewModel directCell = viewModel.SpreadsheetRows[0].Cells[3];
+            SpreadsheetCellViewModel unsupportedCell = viewModel.SpreadsheetRows[0].Cells[4];
+
+            viewModel.SelectSheet("TTC");
+            viewModel.SpreadsheetRows[0].Cells[1].Input = "Updated in RAM";
+
+            Assert.Equal("Updated in RAM", lookupCell.Value);
+            Assert.Equal("Updated in RAM / NEXT", downstreamCell.Value);
+            Assert.Equal("Updated in RAM", directCell.Value);
+            Assert.Equal("Legacy cache", unsupportedCell.Value);
+            Assert.Equal("Project H2", new OpenXmlWorkbookReader().ReadTable(workbookPath, "TTC").Rows[0][1]);
+            Assert.Equal("Project H2", new OpenXmlWorkbookReader().ReadTable(workbookPath, "DL").Rows[0][1]);
+
+            viewModel.SpreadsheetRows[0].Cells[1].Input = "13,95";
+            Assert.Equal("13.95", lookupCell.Value);
+            Assert.Equal("13,95 / NEXT", downstreamCell.Value);
+            Assert.Equal("13.95", directCell.Value);
+            Assert.Equal("Legacy cache", unsupportedCell.Value);
+
+            viewModel.SelectSheet("DL");
+            Assert.Same(lookupCell, viewModel.SpreadsheetRows[0].Cells[1]);
+            Assert.Same(downstreamCell, viewModel.SpreadsheetRows[0].Cells[2]);
+            Assert.Same(directCell, viewModel.SpreadsheetRows[0].Cells[3]);
+            Assert.Same(unsupportedCell, viewModel.SpreadsheetRows[0].Cells[4]);
+            Assert.Equal("13.95", viewModel.SpreadsheetRows[0].Cells[1].Value);
+
+            viewModel.SaveWorkbookCommand.Execute(null);
+
+            WorkbookTableData saved = new OpenXmlWorkbookReader().ReadTable(workbookPath, "DL");
+            Assert.Equal("VLOOKUP(\"TenDuAn\",TTC!A2:C3,2,FALSE)", saved.Formulas![1][1]);
+            Assert.Equal("B2&\" / NEXT\"", saved.Formulas[1][2]);
+            Assert.Equal("TTC!B2", saved.Formulas[1][3]);
+            Assert.Equal("H2_UNSUPPORTED(TTC!B2)", saved.Formulas[1][4]);
+            Assert.Equal("13.95", saved.Rows[0][1]);
+            Assert.Equal("13,95 / NEXT", saved.Rows[0][2]);
+            Assert.Equal("13.95", saved.Rows[0][3]);
+            Assert.Equal("Legacy cache", saved.Rows[0][4]);
+            Assert.False(viewModel.IsWorkbookDirty);
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void NativeGrid_RealWorkbookRecalculatesTtcDependentsWithoutReloading()
+    {
+        string? repositoryRoot = FindRepositoryRoot();
+        Assert.NotNull(repositoryRoot);
+        string sourcePath = Environment.GetEnvironmentVariable("H2_REAL_FORMULA_WORKBOOK")
+            ?? Path.Combine(
+                Directory.GetParent(repositoryRoot!)!.FullName,
+                "Test",
+                "Excel_Thuan Thanh 6789.dlda");
+        if (!File.Exists(sourcePath))
+            return;
+
+        string root = Path.Combine(Path.GetTempPath(), "h2-real-live-formula-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            string workbookPath = Path.Combine(root, "real-live-formulas.dlda");
+            File.Copy(sourcePath, workbookPath);
+            MainViewModel viewModel = new(new PlatformServiceSet(
+                new FakeWordIntegration(),
+                new UnsupportedFileAssociationService(),
+                new CommandOnlyHotkeyService(),
+                new TraceAppLogger()));
+            viewModel.LoadWorkbook(workbookPath);
+            viewModel.SelectSheet("HSHC");
+            SpreadsheetCellViewModel target = viewModel.SpreadsheetRows
+                .First(row => row.Cells.Count > 1 && row.Cells[0].Value == "TenDuAn")
+                .Cells[1];
+            string originalTargetValue = target.Value;
+            viewModel.SelectSheet("TTC");
+            SpreadsheetCellViewModel source = viewModel.SpreadsheetRows[1].Cells[2];
+
+            var firstEdit = System.Diagnostics.Stopwatch.StartNew();
+            source.Input = "LIVE_FORMULA_FIRST";
+            firstEdit.Stop();
+            Assert.Equal("LIVE_FORMULA_FIRST", target.Value);
+
+            var secondEdit = System.Diagnostics.Stopwatch.StartNew();
+            source.Input = "LIVE_FORMULA_SECOND";
+            secondEdit.Stop();
+            Assert.Equal("LIVE_FORMULA_SECOND", target.Value);
+            Assert.Equal(originalTargetValue, new OpenXmlWorkbookReader().ReadTable(workbookPath, "HSHC")
+                .Rows.First(row => row.Count > 1 && row[0] == "TenDuAn")[1]);
+
+            viewModel.SaveWorkbookCommand.Execute(null);
+            WorkbookTableData saved = new OpenXmlWorkbookReader().ReadTable(workbookPath, "HSHC");
+            Assert.Equal(
+                "LIVE_FORMULA_SECOND",
+                saved.Rows.First(row => row.Count > 1 && row[0] == "TenDuAn")[1]);
+            Assert.Contains("VLOOKUP", saved.Formulas![2][1]!, StringComparison.OrdinalIgnoreCase);
+            Assert.False(viewModel.IsWorkbookDirty);
+            Console.WriteLine(
+                $"Real workbook formula edit: first={firstEdit.Elapsed.TotalMilliseconds:N1} ms, " +
+                $"second={secondEdit.Elapsed.TotalMilliseconds:N1} ms, " +
+                $"working-set={System.Diagnostics.Process.GetCurrentProcess().WorkingSet64 / 1024d / 1024d:N1} MB");
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
+    [Fact]
     public void OfficeBridgeSaveRequest_SavesWorkbookWithoutReloadingFocusedGrid()
     {
         string root = Path.Combine(Path.GetTempPath(), "h2-desktop-tests-" + Guid.NewGuid().ToString("N"));
@@ -1042,6 +1178,38 @@ public sealed class MainViewModelStartupTests
         WorksheetPart worksheetPart = workbookPart.AddNewPart<WorksheetPart>();
         worksheetPart.Worksheet = new Worksheet(new SheetData(rows));
         return worksheetPart;
+    }
+
+    private static void SetFormulaCache(
+        string path,
+        string sheetName,
+        string cellReference,
+        string formula,
+        string value)
+    {
+        using SpreadsheetDocument document = SpreadsheetDocument.Open(path, true);
+        WorkbookPart workbookPart = document.WorkbookPart!;
+        Workbook workbook = workbookPart.Workbook
+            ?? throw new InvalidDataException("Workbook is missing.");
+        Sheet sheet = workbook.Sheets!.Elements<Sheet>()
+            .Single(item => string.Equals(item.Name?.Value, sheetName, StringComparison.OrdinalIgnoreCase));
+        WorksheetPart worksheetPart = (WorksheetPart)workbookPart.GetPartById(sheet.Id!);
+        uint rowIndex = uint.Parse(new string(cellReference.SkipWhile(char.IsLetter).ToArray()));
+        Row row = worksheetPart.Worksheet!.Descendants<Row>()
+            .Single(item => item.RowIndex?.Value == rowIndex);
+        Cell? cell = row.Elements<Cell>().FirstOrDefault(item =>
+            string.Equals(item.CellReference?.Value, cellReference, StringComparison.OrdinalIgnoreCase));
+        if (cell == null)
+        {
+            cell = new Cell { CellReference = cellReference };
+            row.Append(cell);
+        }
+
+        cell.InlineString = null;
+        cell.CellFormula = new CellFormula(formula);
+        cell.DataType = CellValues.String;
+        cell.CellValue = new CellValue(value);
+        worksheetPart.Worksheet.Save();
     }
 
     private static Row CreateRow(uint rowIndex, params string[] values)

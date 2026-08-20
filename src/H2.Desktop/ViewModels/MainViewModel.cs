@@ -31,7 +31,9 @@ public sealed partial class MainViewModel : ViewModelBase
         new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _failedWordFieldNames = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<(string Sheet, int Row, int Column), string> _pendingCellInputs = new();
+    private readonly Dictionary<(string Sheet, int Row, int Column), string> _pendingFormulaCachedValues = new();
     private readonly Dictionary<(string Sheet, int Row, int Column), WorkbookCellFormat> _pendingCellFormats = new();
+    private readonly HashSet<(string Sheet, int Row, int Column)> _calculationFormulaCells = new();
     private readonly HashSet<string> _dirtyLayoutSheets = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _dirtyFreezePaneSheets = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, WorkbookFreezePane> _lastFreezePanes =
@@ -303,6 +305,7 @@ public sealed partial class MainViewModel : ViewModelBase
             _workbookGridPreloadTask = null;
             _workbookGeneration++;
             _pendingCellInputs.Clear();
+            _pendingFormulaCachedValues.Clear();
             _pendingCellFormats.Clear();
             _dirtyLayoutSheets.Clear();
             _dirtyFreezePaneSheets.Clear();
@@ -1439,9 +1442,12 @@ public sealed partial class MainViewModel : ViewModelBase
             HasUnsavedSourceChanges = true;
             return;
         }
+        int recalculated = RecalculateDirtyFormulaCells();
         IsWorkbookDirty = true;
         HasUnsavedSourceChanges = true;
-        StatusMessage = $"Edited {CellReference(rowIndex, columnIndex)}";
+        StatusMessage = recalculated > 0
+            ? $"Edited {CellReference(rowIndex, columnIndex)}; recalculated {recalculated} formula cell(s)"
+            : $"Edited {CellReference(rowIndex, columnIndex)}";
     }
 
     private void OnSpreadsheetRowHeightChanged(string sheetName, int rowIndex, double height)
@@ -1827,6 +1833,8 @@ public sealed partial class MainViewModel : ViewModelBase
 
         KeyValuePair<(string Sheet, int Row, int Column), string>[] inputs =
             _pendingCellInputs.ToArray();
+        KeyValuePair<(string Sheet, int Row, int Column), string>[] formulaCaches =
+            _pendingFormulaCachedValues.ToArray();
         KeyValuePair<(string Sheet, int Row, int Column), WorkbookCellFormat>[] formats =
             _pendingCellFormats.ToArray();
         Dictionary<string, WorkbookTableData> layoutTables = _dirtyLayoutSheets
@@ -1835,17 +1843,35 @@ public sealed partial class MainViewModel : ViewModelBase
         HashSet<string> freezeSheets = _dirtyFreezePaneSheets
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+        var cellEdits = inputs.Select(item => new WorkbookCellEdit(
+            item.Key.Sheet,
+            CellReference(item.Key.Row, item.Key.Column),
+            item.Value,
+            GetDocumentCell(item.Key.Sheet, item.Key.Row, item.Key.Column)?.CalculatedRawValue)).ToList();
+        HashSet<(string Sheet, int Row, int Column)> inputKeys = inputs
+            .Select(item => item.Key)
+            .ToHashSet();
+        foreach (KeyValuePair<(string Sheet, int Row, int Column), string> item in formulaCaches)
+        {
+            if (inputKeys.Contains(item.Key) ||
+                GetCachedFormula(item.Key.Sheet, item.Key.Row, item.Key.Column) is not { } formula)
+                continue;
+
+            cellEdits.Add(new WorkbookCellEdit(
+                item.Key.Sheet,
+                CellReference(item.Key.Row, item.Key.Column),
+                $"={formula}",
+                item.Value));
+        }
+
         return new WorkbookSaveBatch(
             workbookPath,
             inputs,
+            formulaCaches,
             formats,
             layoutTables,
             freezeSheets,
-            inputs.Select(item => new WorkbookCellEdit(
-                item.Key.Sheet,
-                CellReference(item.Key.Row, item.Key.Column),
-                item.Value,
-                GetDocumentCell(item.Key.Sheet, item.Key.Row, item.Key.Column)?.CalculatedRawValue)).ToList(),
+            cellEdits,
             formats.Select(item => ToAbsoluteFormatEdit(
                 item.Key.Sheet,
                 CellReference(item.Key.Row, item.Key.Column),
@@ -1873,6 +1899,12 @@ public sealed partial class MainViewModel : ViewModelBase
                 _pendingCellInputs.Remove(item.Key);
         }
 
+        foreach (KeyValuePair<(string Sheet, int Row, int Column), string> item in batch.FormulaCaches)
+        {
+            if (_pendingFormulaCachedValues.TryGetValue(item.Key, out string? current) && current == item.Value)
+                _pendingFormulaCachedValues.Remove(item.Key);
+        }
+
         foreach (KeyValuePair<(string Sheet, int Row, int Column), WorkbookCellFormat> item in batch.Formats)
         {
             if (_pendingCellFormats.TryGetValue(item.Key, out WorkbookCellFormat? current) && current == item.Value)
@@ -1891,6 +1923,7 @@ public sealed partial class MainViewModel : ViewModelBase
         }
 
         IsWorkbookDirty = _pendingCellInputs.Count > 0 ||
+                          _pendingFormulaCachedValues.Count > 0 ||
                           _pendingCellFormats.Count > 0 ||
                           _dirtyLayoutSheets.Count > 0;
         HasUnsavedSourceChanges = IsWorkbookDirty;
@@ -1934,6 +1967,7 @@ public sealed partial class MainViewModel : ViewModelBase
                         try
                         {
                             worksheet.Cell(row + 1, column + 1).FormulaA1 = formula.TrimStart('=').Replace(';', ',');
+                            _calculationFormulaCells.Add((table.Name, row - 1, column));
                         }
                         catch (Exception ex)
                         {
@@ -1956,12 +1990,9 @@ public sealed partial class MainViewModel : ViewModelBase
         string value = input ?? string.Empty;
         if (value.Length == 0)
             return;
-        if (double.TryParse(value, NumberStyles.Float | NumberStyles.AllowThousands,
-                CultureInfo.InvariantCulture, out double invariantNumber) ||
-            double.TryParse(value, NumberStyles.Float | NumberStyles.AllowThousands,
-                CultureInfo.CurrentCulture, out invariantNumber))
+        if (TryParseCalculationNumber(value, out double number))
         {
-            cell.Value = invariantNumber;
+            cell.Value = number;
         }
         else if (bool.TryParse(value, out bool boolean))
         {
@@ -1977,6 +2008,7 @@ public sealed partial class MainViewModel : ViewModelBase
     {
         _calculationWorkbook?.Dispose();
         _calculationWorkbook = null;
+        _calculationFormulaCells.Clear();
     }
 
     private int RefreshRecalculatedValuesInPlace()
@@ -2082,6 +2114,7 @@ public sealed partial class MainViewModel : ViewModelBase
 
     private void UpdateCalculationValue(string sheetName, int rowIndex, int columnIndex, string input)
     {
+        var key = (sheetName, rowIndex, columnIndex);
         if (_calculationWorkbook == null ||
             !_calculationWorkbook.TryGetWorksheet(sheetName, out IXLWorksheet? worksheet))
         {
@@ -2094,20 +2127,17 @@ public sealed partial class MainViewModel : ViewModelBase
             if (input.StartsWith("=", StringComparison.Ordinal) && input.Length > 1)
             {
                 calculationCell.FormulaA1 = input[1..].Replace(';', ',');
-                SpreadsheetCellViewModel? viewCell = GetDocumentCell(sheetName, rowIndex, columnIndex);
-                viewCell?.SetCalculatedValue(
-                    calculationCell.GetFormattedString(CultureInfo.CurrentCulture),
-                    calculationCell.Value.ToString(CultureInfo.InvariantCulture));
+                _calculationFormulaCells.Add(key);
                 return;
             }
 
+            _calculationFormulaCells.Remove(key);
+            _pendingFormulaCachedValues.Remove(key);
+
             string value = input.StartsWith("'", StringComparison.Ordinal) ? input[1..] : input;
-            if (double.TryParse(value, NumberStyles.Float | NumberStyles.AllowThousands,
-                    CultureInfo.CurrentCulture, out double currentNumber) ||
-                double.TryParse(value, NumberStyles.Float | NumberStyles.AllowThousands,
-                    CultureInfo.InvariantCulture, out currentNumber))
+            if (TryParseCalculationNumber(value, out double number))
             {
-                calculationCell.Value = currentNumber;
+                calculationCell.Value = number;
             }
             else if (bool.TryParse(value, out bool boolean))
             {
@@ -2121,6 +2151,171 @@ public sealed partial class MainViewModel : ViewModelBase
         catch (Exception ex)
         {
             _logger.Warning($"Formula preview failed for {sheetName}!{CellReference(rowIndex, columnIndex)}: {ex.Message}");
+        }
+    }
+
+    private static bool TryParseCalculationNumber(string value, out double number)
+    {
+        NumberStyles styles = NumberStyles.Float | NumberStyles.AllowThousands;
+        CultureInfo vietnamese = CultureInfo.GetCultureInfo("vi-VN");
+        if (value.Contains(',') && !value.Contains('.'))
+            return double.TryParse(value, styles, vietnamese, out number);
+
+        if (value.Contains(',') && value.Contains('.'))
+        {
+            return double.TryParse(value, styles, vietnamese, out number) ||
+                   double.TryParse(value, styles, CultureInfo.InvariantCulture, out number);
+        }
+
+        return double.TryParse(value, styles, CultureInfo.InvariantCulture, out number) ||
+               double.TryParse(value, styles, vietnamese, out number);
+    }
+
+    private int RecalculateDirtyFormulaCells()
+    {
+        if (_calculationWorkbook == null || _calculationFormulaCells.Count == 0)
+            return 0;
+
+        var dirtyCells = new List<((string Sheet, int Row, int Column) Key, IXLCell Cell)>();
+        foreach ((string sheet, int row, int column) in _calculationFormulaCells)
+        {
+            if (!_calculationWorkbook.TryGetWorksheet(sheet, out IXLWorksheet? worksheet))
+                continue;
+
+            IXLCell cell = worksheet.Cell(row + 2, column + 1);
+            if (cell.NeedsRecalculation)
+                dirtyCells.Add(((sheet, row, column), cell));
+        }
+
+        if (dirtyCells.Count == 0)
+            return 0;
+
+        var changedResults = new List<FormulaCalculationResult>();
+        foreach (var dirtyCell in dirtyCells)
+        {
+            (string sheet, int row, int column) = dirtyCell.Key;
+            try
+            {
+                string value = GetCalculationValue(dirtyCell.Cell);
+                if (!string.Equals(GetCachedCellValue(sheet, row, column), value,
+                        StringComparison.Ordinal))
+                {
+                    changedResults.Add(new FormulaCalculationResult(
+                        sheet,
+                        row,
+                        column,
+                        value));
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.Warning(
+                    $"Formula preview skipped {sheet}!{CellReference(row, column)}: {ex.Message}");
+            }
+        }
+
+        ApplyCalculatedFormulaResults(changedResults);
+        return changedResults.Count;
+    }
+
+    private static string GetCalculationValue(IXLCell cell)
+    {
+        XLCellValue value = cell.Value;
+        if (value.IsError && value.GetError() == XLError.NameNotRecognized)
+            throw new NotSupportedException($"The built-in engine does not recognize '{cell.FormulaA1}'.");
+
+        if ((value.IsBlank || value.IsText && value.GetText().Length == 0) &&
+            FormulaReturnsZeroForBlank(cell.FormulaA1))
+        {
+            return "0";
+        }
+
+        if (value.IsBoolean)
+            return value.GetBoolean().ToString(CultureInfo.InvariantCulture);
+        if (value.IsNumber || value.IsDateTime || value.IsTimeSpan)
+            return value.GetUnifiedNumber().ToString("R", CultureInfo.InvariantCulture);
+        return value.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private static bool FormulaReturnsZeroForBlank(string formula)
+    {
+        string normalized = formula.Trim();
+        if (normalized.StartsWith("VLOOKUP(", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        int separator = normalized.LastIndexOf('!');
+        string reference = separator >= 0 ? normalized[(separator + 1)..] : normalized;
+        reference = reference.Replace("$", string.Empty, StringComparison.Ordinal);
+        int letters = reference.TakeWhile(char.IsLetter).Count();
+        return letters is >= 1 and <= 3 &&
+               reference.Length > letters &&
+               reference[letters..].All(char.IsDigit);
+    }
+
+    private string GetCachedCellValue(string sheetName, int rowIndex, int columnIndex)
+    {
+        if (!_sheetTableCache.TryGetValue(sheetName, out WorkbookTableData? table))
+            return string.Empty;
+
+        if (rowIndex < 0)
+            return columnIndex < table.Headers.Count ? table.Headers[columnIndex] : string.Empty;
+        if (rowIndex >= table.Rows.Count)
+            return string.Empty;
+        return columnIndex < table.Rows[rowIndex].Count ? table.Rows[rowIndex][columnIndex] : string.Empty;
+    }
+
+    private string? GetCachedFormula(string sheetName, int rowIndex, int columnIndex)
+    {
+        if (!_sheetTableCache.TryGetValue(sheetName, out WorkbookTableData? table) || table.Formulas == null)
+            return null;
+
+        int formulaRow = rowIndex + 1;
+        return formulaRow >= 0 && formulaRow < table.Formulas.Count &&
+               columnIndex >= 0 && columnIndex < table.Formulas[formulaRow].Count
+            ? table.Formulas[formulaRow][columnIndex]
+            : null;
+    }
+
+    private void ApplyCalculatedFormulaResults(IReadOnlyList<FormulaCalculationResult> results)
+    {
+        foreach (IGrouping<string, FormulaCalculationResult> sheetResults in results.GroupBy(
+                     result => result.Sheet,
+                     StringComparer.OrdinalIgnoreCase))
+        {
+            if (!_sheetTableCache.TryGetValue(sheetResults.Key, out WorkbookTableData? table))
+                continue;
+
+            List<string> headers = table.Headers.ToList();
+            List<IReadOnlyList<string>> rows = table.Rows.ToList();
+            var changedRows = new Dictionary<int, List<string>>();
+            foreach (FormulaCalculationResult result in sheetResults)
+            {
+                if (result.Row < 0)
+                {
+                    EnsureListSize(headers, result.Column + 1, string.Empty);
+                    headers[result.Column] = result.Value;
+                }
+                else
+                {
+                    if (!changedRows.TryGetValue(result.Row, out List<string>? changedRow))
+                    {
+                        EnsureListSize<IReadOnlyList<string>>(rows, result.Row + 1, []);
+                        changedRow = rows[result.Row].ToList();
+                        changedRows[result.Row] = changedRow;
+                    }
+
+                    EnsureListSize(changedRow, result.Column + 1, string.Empty);
+                    changedRow[result.Column] = result.Value;
+                }
+
+                GetDocumentCell(result.Sheet, result.Row, result.Column)
+                    ?.SetCalculatedValue(result.Value, result.Value);
+                _pendingFormulaCachedValues[(result.Sheet, result.Row, result.Column)] = result.Value;
+            }
+
+            foreach ((int rowIndex, List<string> changedRow) in changedRows)
+                rows[rowIndex] = changedRow;
+            StoreCachedTable(table with { Headers = headers, Rows = rows });
         }
     }
 
@@ -2232,9 +2427,12 @@ public sealed partial class MainViewModel : ViewModelBase
             return;
 
         _nativeBatchChanged = false;
+        int recalculated = RecalculateDirtyFormulaCells();
         IsWorkbookDirty = true;
         HasUnsavedSourceChanges = true;
-        StatusMessage = "Pasted spreadsheet range";
+        StatusMessage = recalculated > 0
+            ? $"Pasted spreadsheet range; recalculated {recalculated} formula cell(s)"
+            : "Pasted spreadsheet range";
     }
 
     private static WorkbookCellFormatEdit ToAbsoluteFormatEdit(
@@ -2640,12 +2838,19 @@ public sealed partial class MainViewModel : ViewModelBase
     private sealed record WorkbookSaveBatch(
         string WorkbookPath,
         IReadOnlyList<KeyValuePair<(string Sheet, int Row, int Column), string>> Inputs,
+        IReadOnlyList<KeyValuePair<(string Sheet, int Row, int Column), string>> FormulaCaches,
         IReadOnlyList<KeyValuePair<(string Sheet, int Row, int Column), WorkbookCellFormat>> Formats,
         IReadOnlyDictionary<string, WorkbookTableData> LayoutTables,
         IReadOnlySet<string> FreezeSheets,
         IReadOnlyList<WorkbookCellEdit> CellEdits,
         IReadOnlyList<WorkbookCellFormatEdit> FormatEdits,
         IReadOnlyList<WorkbookSheetLayoutEdit> LayoutEdits);
+
+    private sealed record FormulaCalculationResult(
+        string Sheet,
+        int Row,
+        int Column,
+        string Value);
 }
 
 public sealed record SheetRowViewModel(string FieldName, string PrimaryValue, string ExtraValues);
