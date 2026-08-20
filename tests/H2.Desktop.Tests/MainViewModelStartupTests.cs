@@ -261,7 +261,8 @@ public sealed class MainViewModelStartupTests
         Directory.CreateDirectory(root);
         try
         {
-            File.WriteAllText(Path.Combine(root, "A-template.docx"), string.Empty);
+            string firstPath = Path.Combine(root, "A-template.docx");
+            File.WriteAllText(firstPath, string.Empty);
             string secondPath = Path.Combine(root, "B-template.docx");
             File.WriteAllText(secondPath, string.Empty);
             var wordIntegration = new FakeLinkedWordIntegration();
@@ -275,12 +276,18 @@ public sealed class MainViewModelStartupTests
             WordDocumentOption second = Assert.Single(
                 viewModel.WordDocuments,
                 item => item.Name == "B-template.docx");
+            WordDocumentOption first = Assert.Single(
+                viewModel.WordDocuments,
+                item => item.Name == "A-template.docx");
 
             viewModel.SelectAndActivateWordDocument(second);
             viewModel.SelectAndActivateWordDocument(second);
+            viewModel.SelectAndActivateWordDocument(first);
 
-            Assert.Equal(Path.GetFullPath(secondPath), wordIntegration.OpenedPath);
-            Assert.Equal(3, wordIntegration.OpenCount);
+            Assert.Equal(Path.GetFullPath(firstPath), wordIntegration.OpenedPath);
+            Assert.Equal(
+                [Path.GetFullPath(firstPath), Path.GetFullPath(secondPath), Path.GetFullPath(secondPath), Path.GetFullPath(firstPath)],
+                wordIntegration.OpenedPaths);
         }
         finally
         {
@@ -1293,6 +1300,8 @@ public sealed class MainViewModelStartupTests
 
         public int OpenCount { get; private set; }
 
+        public List<string> OpenedPaths { get; } = [];
+
         public string? UpdatedLinkedPath { get; private set; }
 
         public bool CanReadDocument(string path)
@@ -1312,6 +1321,7 @@ public sealed class MainViewModelStartupTests
         {
             OpenedPath = Path.GetFullPath(path);
             OpenCount++;
+            OpenedPaths.Add(OpenedPath);
         }
 
         public DocumentUpdateResult UpdateLinkedDocument(string path, FieldValueMap values)

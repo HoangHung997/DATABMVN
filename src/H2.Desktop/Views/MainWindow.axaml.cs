@@ -1313,8 +1313,7 @@ public partial class MainWindow : Window
                                         item.Name.StartsWith(text, StringComparison.OrdinalIgnoreCase));
         if (match != null)
         {
-            viewModel.SelectAndActivateWordDocument(match);
-            picker.SelectedItem = match;
+            SelectWordDocument(picker, viewModel, match);
             e.Handled = true;
         }
     }
@@ -1327,18 +1326,57 @@ public partial class MainWindow : Window
             return;
         }
 
-        Dispatcher.UIThread.Post(() => OpenWordDocumentDropDown(picker), DispatcherPriority.Background);
+        Dispatcher.UIThread.Post(OpenWordDocumentListPopup, DispatcherPriority.Background);
     }
 
     private void WordDocumentDropDown_Click(object? sender, RoutedEventArgs e)
-        => OpenWordDocumentDropDown(WordDocumentCombo);
+        => OpenWordDocumentListPopup();
 
-    private static void OpenWordDocumentDropDown(AutoCompleteBox picker)
+    private void OpenWordDocumentListPopup()
     {
-        picker.FilterMode = AutoCompleteFilterMode.None;
-        picker.PopulateComplete();
-        picker.IsDropDownOpen = true;
-        picker.Focus();
+        if (DataContext is not MainViewModel viewModel || viewModel.WordDocuments.Count == 0)
+            return;
+
+        WordDocumentListPopup.Width = Math.Max(240, WordDocumentPicker.Bounds.Width);
+        WordDocumentList.SelectedItem = viewModel.SelectedWordDocument;
+        WordDocumentListPopup.IsOpen = true;
+        if (WordDocumentList.SelectedItem != null)
+            WordDocumentList.ScrollIntoView(WordDocumentList.SelectedItem);
+    }
+
+    private void WordDocumentCombo_TextChanged(object? sender, TextChangedEventArgs e)
+        => WordDocumentListPopup.IsOpen = false;
+
+    private void WordDocumentList_Tapped(object? sender, TappedEventArgs e)
+    {
+        if (e.Source is not Visual source)
+            return;
+
+        ListBoxItem? item = source as ListBoxItem ??
+                            source.GetVisualAncestors().OfType<ListBoxItem>().FirstOrDefault();
+        if (item?.DataContext is WordDocumentOption document)
+            ActivateWordDocumentListSelection(document);
+    }
+
+    private void WordDocumentList_KeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key is not (Key.Enter or Key.Space) ||
+            sender is not ListBox { SelectedItem: WordDocumentOption document })
+        {
+            return;
+        }
+
+        ActivateWordDocumentListSelection(document);
+        e.Handled = true;
+    }
+
+    private void ActivateWordDocumentListSelection(WordDocumentOption document)
+    {
+        if (DataContext is not MainViewModel viewModel)
+            return;
+
+        WordDocumentListPopup.IsOpen = false;
+        SelectWordDocument(WordDocumentCombo, viewModel, document);
     }
 
     private void WordDocumentCombo_DropDownClosed(object? sender, EventArgs e)
@@ -1354,6 +1392,20 @@ public partial class MainWindow : Window
         {
             viewModel.SelectAndActivateWordDocument(document);
         }
+    }
+
+    private static void SelectWordDocument(
+        AutoCompleteBox picker,
+        MainViewModel viewModel,
+        WordDocumentOption document)
+    {
+        if (ReferenceEquals(picker.SelectedItem, document))
+        {
+            viewModel.SelectAndActivateWordDocument(document);
+            return;
+        }
+
+        picker.SelectedItem = document;
     }
 
     private void WordDocumentCombo_PointerWheelChanged(object? sender, PointerWheelEventArgs e)
@@ -1375,8 +1427,7 @@ public partial class MainWindow : Window
         int direction = e.Delta.Y < 0 ? 1 : -1;
         int next = Math.Clamp(current + direction, 0, viewModel.WordDocuments.Count - 1);
         WordDocumentOption document = viewModel.WordDocuments[next];
-        viewModel.SelectAndActivateWordDocument(document);
-        picker.SelectedItem = document;
+        SelectWordDocument(picker, viewModel, document);
         e.Handled = true;
     }
 

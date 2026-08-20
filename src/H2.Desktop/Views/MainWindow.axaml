@@ -353,7 +353,7 @@
                                    ColumnSpacing="6">
                                 <TextBlock Text="List Docx:"
                                            VerticalAlignment="Center" />
-                                <Grid Grid.Column="1" ColumnDefinitions="*,28">
+                                <Grid x:Name="WordDocumentPicker" Grid.Column="1" ColumnDefinitions="*,28">
                                     <AutoCompleteBox x:Name="WordDocumentCombo"
                                                      ItemsSource="{Binding WordDocuments}"
                                                      SelectedItem="{Binding SelectedWordDocument, Mode=TwoWay}"
@@ -365,6 +365,7 @@
                                                      ClearSelectionOnLostFocus="False"
                                                      ToolTip.Tip="{Binding WordFolderPath}"
                                                      SelectionChanged="WordDocumentCombo_SelectionChanged"
+                                                     TextChanged="WordDocumentCombo_TextChanged"
                                                      DropDownClosed="WordDocumentCombo_DropDownClosed"
                                                      PointerPressed="WordDocumentCombo_PointerPressed"
                                                      KeyDown="WordDocumentCombo_KeyDown"
@@ -373,10 +374,35 @@
                                             x:Name="WordDocumentDropDownButton"
                                             Padding="4"
                                             MinWidth="28"
+                                            Focusable="False"
                                             ToolTip.Tip="Mo danh sach file Word"
                                             Click="WordDocumentDropDown_Click">
                                         <PathIcon Width="14" Height="14" Data="{StaticResource IconChevronDown}" />
                                     </Button>
+                                    <Popup x:Name="WordDocumentListPopup"
+                                           PlacementTarget="{Binding #WordDocumentPicker}"
+                                           Placement="Bottom"
+                                           IsLightDismissEnabled="True">
+                                        <Border MaxHeight="300"
+                                                Background="#FFFFFF"
+                                                BorderBrush="#B8C0CC"
+                                                BorderThickness="1"
+                                                Padding="2">
+                                            <ListBox x:Name="WordDocumentList"
+                                                     ItemsSource="{Binding WordDocuments}"
+                                                     Background="#FFFFFF"
+                                                     Tapped="WordDocumentList_Tapped"
+                                                     KeyDown="WordDocumentList_KeyDown">
+                                                <ListBox.ItemTemplate>
+                                                    <DataTemplate x:DataType="vm:WordDocumentOption">
+                                                        <TextBlock Text="{Binding Name}"
+                                                                   Foreground="#111827"
+                                                                   Padding="8,5" />
+                                                    </DataTemplate>
+                                                </ListBox.ItemTemplate>
+                                            </ListBox>
+                                        </Border>
+                                    </Popup>
                                 </Grid>
                                 <TextBlock Grid.Column="2"
                                            Text="Section:"

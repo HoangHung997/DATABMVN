@@ -313,7 +313,17 @@
 - [x] Add automated persistence, import/export validation and migration regression coverage; run direct Windows mouse QA for in-cell editing, add/remove, save/reopen persistence and packaged smoke.
 - [x] Publish and synchronize one-file artifacts for Windows x64, macOS Apple Silicon and macOS Intel.
 
+## Phase 37 - Activate the exact selected Word window
+- [x] Trace every List Docx selection route and keep mouse selection, keyboard autocomplete, Enter and wheel navigation on one activation path.
+- [x] When the selected document is already open on Windows, activate its exact Word document window, restore it if minimized and bring it to the foreground without opening a duplicate copy.
+- [x] Keep the macOS Office.js launch path activating Microsoft Word for the selected document while preserving the current linked-document context.
+- [x] Add regression coverage for changed and already-selected documents, then run direct Windows mouse QA with multiple Word files already open.
+- [x] Run the full automated suite and publish synchronized one-file artifacts for Windows x64, macOS Apple Silicon and macOS Intel.
+
 ## Validation Log
+- 2026-08-20: Phase 37 resolves the selected Word document to its exact `Document.ActiveWindow.Hwnd`, restores only minimized windows and brings that handle to the foreground. The application-level Word handle remains a fallback for older Word versions that do not expose a document window handle.
+- 2026-08-20: List Docx now uses a dedicated full-list popup for mouse selection while retaining AutoCompleteBox filtering for typed search. Direct Windows QA repeatedly switched between `A3_HS Khao sat.doc` and `A3_HS Khao sat_updated.docx`, reselected the current row, restored a minimized document, and verified the selected Word title became the top window without opening duplicates.
+- 2026-08-20: Phase 37 passed 149/149 Release .NET tests and both JavaScript bridge suites. The exact packaged Win64 executable smoke-launched as `DLDA`, remained responsive and used about 267 MB at empty startup. Synchronized one-file executables and ZIPs are in `dist/phase37-final` and the primary `dist/win` / `dist/mac` aliases; SHA-256: Win `B5794D4253006C275131E6BBED9319B29A8550A2E89825FD4DF401D3C1BFFDB5`, macOS ARM64 `8623AA12BFF8E5CB842C45652E7AA553B8A76B3F2F63C99F07A7EFFBDE097602`, macOS x64 `27DF17F041277F1B4DD8ECDD7804222F7C3B82FC499CD7F8523CACD52A2BD11B`.
 - 2026-08-20: Phase 36 replaces the immediate legacy rename action with a compact two-column mapping manager. Both columns edit in-place; add starts in `Field cu`, remove works on the selected row, and import/export use a versioned JSON document while accepting a bare mapping array for interchange.
 - 2026-08-20: mappings persist per user at `%LOCALAPPDATA%\H2.Ver2\UpdateVerNew.field-mappings.json` on Windows and the equivalent local application-data folder on macOS. First use keeps the two special old-app mappings and discovers concrete `TC_*` fields from the selected Word document; after creation, the saved JSON is the user's source of truth.
 - 2026-08-20: Windows COM and macOS Office.js now receive the same exact, case-insensitive mapping list and replace only the MERGEFIELD name, preserving every existing format switch. Direct Windows mouse QA covered opening, in-cell editing, add/remove, save, close and reopen persistence; the exact packaged Win64 executable smoke-launched as `DLDA` and remained responsive.

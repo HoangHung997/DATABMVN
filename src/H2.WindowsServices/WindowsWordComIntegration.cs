@@ -230,7 +230,7 @@ public sealed class WindowsWordComIntegration : ILiveWordIntegration, IWordDocum
             _linkedDocumentPath = fullPath;
             word.Visible = true;
             document.Activate();
-            BringWordWindowToForeground(wordObject);
+            BringWordDocumentWindowToForeground(wordObject, documentObject);
         }
         finally
         {
@@ -1321,18 +1321,43 @@ public sealed class WindowsWordComIntegration : ILiveWordIntegration, IWordDocum
         }
     }
 
-    private void BringWordWindowToForeground(object wordObject)
+    private int? TryGetDocumentWindowHwnd(object documentObject)
     {
-        int? hwnd = TryGetWordHwnd(wordObject);
+        object? windowObject = null;
+        try
+        {
+            dynamic document = documentObject;
+            windowObject = document.ActiveWindow;
+            dynamic window = windowObject;
+            window.Activate();
+            return Convert.ToInt32(window.Hwnd);
+        }
+        catch (Exception ex) when (ex is RuntimeBinderException or COMException or FormatException or InvalidCastException)
+        {
+            _logger.Warning("Could not read the selected Word document window handle through COM automation.");
+            return null;
+        }
+        finally
+        {
+            ReleaseComObject(windowObject);
+        }
+    }
+
+    private void BringWordDocumentWindowToForeground(object wordObject, object documentObject)
+    {
+        int? hwnd = TryGetDocumentWindowHwnd(documentObject) ?? TryGetWordHwnd(wordObject);
         if (!hwnd.HasValue || hwnd.Value == 0)
             return;
 
         try
         {
             nint window = new(hwnd.Value);
-            ShowWindowAsync(window, ShowWindowRestore);
+            if (IsIconic(window))
+                ShowWindowAsync(window, ShowWindowRestore);
+
             BringWindowToTop(window);
-            SetForegroundWindow(window);
+            if (!SetForegroundWindow(window))
+                _logger.Warning("Word document was activated, but Windows did not grant foreground focus.");
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException)
         {
@@ -1688,6 +1713,10 @@ public sealed class WindowsWordComIntegration : ILiveWordIntegration, IWordDocum
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool ShowWindowAsync(nint window, int command);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsIconic(nint window);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
