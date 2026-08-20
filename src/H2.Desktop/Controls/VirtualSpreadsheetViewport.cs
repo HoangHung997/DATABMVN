@@ -114,7 +114,11 @@ public sealed class VirtualSpreadsheetViewport : Panel
         ScrollViewer.SetHorizontalScrollBarVisibility(_editor, ScrollBarVisibility.Disabled);
         ScrollViewer.SetVerticalScrollBarVisibility(_editor, ScrollBarVisibility.Hidden);
         _editor.TextChanged += Editor_TextChanged;
-        _editor.KeyDown += Editor_KeyDown;
+        _editor.AddHandler(
+            KeyDownEvent,
+            Editor_KeyDown,
+            Avalonia.Interactivity.RoutingStrategies.Tunnel,
+            handledEventsToo: true);
         _editor.PropertyChanged += Editor_PropertyChanged;
         _editor.LayoutUpdated += (_, _) => EnsureEditorCaretVisible();
 
@@ -1109,6 +1113,7 @@ public sealed class VirtualSpreadsheetViewport : Panel
             _editor.SelectionStart = _editor.CaretIndex;
             _editor.SelectionEnd = _editor.CaretIndex;
             _editor.TextWrapping = TextWrapping.Wrap;
+            _commands.SetEditBuffer(_editor.Text ?? string.Empty);
             InvalidateArrange();
             e.Handled = true;
             return;
@@ -1116,6 +1121,7 @@ public sealed class VirtualSpreadsheetViewport : Panel
 
         if (e.Key == Key.Enter)
         {
+            _commands.SetEditBuffer(_editor.Text ?? string.Empty);
             CommitEdit(moveRows: e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? -1 : 1);
             e.Handled = true;
         }

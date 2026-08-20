@@ -93,6 +93,17 @@ public sealed class OpenXmlWorkbookReader : IWorkbookEditor
     public IReadOnlyList<WorkbookTableData> ReadTables(string filePath)
     {
         using SpreadsheetDocument document = SpreadsheetDocument.Open(filePath, false);
+        return ReadTables(document);
+    }
+
+    public IReadOnlyList<WorkbookTableData> ReadTables(Stream stream)
+    {
+        using SpreadsheetDocument document = SpreadsheetDocument.Open(stream, false);
+        return ReadTables(document);
+    }
+
+    private static IReadOnlyList<WorkbookTableData> ReadTables(SpreadsheetDocument document)
+    {
         WorkbookPart workbookPart = GetWorkbookPart(document);
         IReadOnlyList<string>? sharedStrings = BuildSharedStringCache(workbookPart);
         IEnumerable<Sheet> sheets = GetWorkbook(workbookPart).Sheets?.Elements<Sheet>()
@@ -107,16 +118,14 @@ public sealed class OpenXmlWorkbookReader : IWorkbookEditor
         IReadOnlyList<string>? sharedStrings)
     {
         WorksheetPart worksheetPart = (WorksheetPart)workbookPart.GetPartById(sheet.Id!);
-        Worksheet worksheet = worksheetPart.Worksheet
-            ?? throw new InvalidDataException("Worksheet is missing.");
-
         (List<IReadOnlyList<string>> rows,
             List<IReadOnlyList<string?>> formulas,
             List<IReadOnlyList<WorkbookCellFormat?>> cellFormats,
-            List<double?> rowHeights) = ReadRows(workbookPart, worksheetPart, sharedStrings);
+            List<double?> rowHeights,
+            IReadOnlyList<double?> columnWidths,
+            WorkbookFreezePane? freezePane) = ReadRowsStreaming(workbookPart, worksheetPart, sharedStrings);
         IReadOnlyList<string> headers = rows.Count > 0 ? rows[0] : [];
         List<IReadOnlyList<string>> dataRows = rows.Skip(1).ToList();
-        int columnCount = rows.Count == 0 ? 0 : rows.Max(row => row.Count);
 
         return new WorkbookTableData(
             sheet.Name?.Value ?? string.Empty,
@@ -124,9 +133,134 @@ public sealed class OpenXmlWorkbookReader : IWorkbookEditor
             dataRows,
             formulas,
             cellFormats,
-            ReadColumnWidths(worksheet, columnCount),
+            columnWidths,
             rowHeights,
-            ReadFreezePane(worksheet));
+            freezePane);
+    }
+
+    private static (
+        List<IReadOnlyList<string>> Values,
+        List<IReadOnlyList<string?>> Formulas,
+        List<IReadOnlyList<WorkbookCellFormat?>> CellFormats,
+        List<double?> RowHeights,
+        IReadOnlyList<double?> ColumnWidths,
+        WorkbookFreezePane? FreezePane) ReadRowsStreaming(
+        WorkbookPart workbookPart,
+        WorksheetPart worksheetPart,
+        IReadOnlyList<string>? sharedStrings)
+    {
+        var sparseRows = new Dictionary<int, Dictionary<int, MaterializedCell>>();
+        var rowHeights = new Dictionary<int, double?>();
+        Columns? columns = null;
+        SheetViews? sheetViews = null;
+        int lastContentRow = 0;
+        int lastContentColumn = 0;
+
+        using OpenXmlReader reader = OpenXmlReader.Create(worksheetPart);
+        while (reader.Read())
+        {
+            if (!reader.IsStartElement)
+                continue;
+
+            if (reader.ElementType == typeof(Columns))
+            {
+                columns = reader.LoadCurrentElement() as Columns
+                    ?? throw new InvalidDataException("Invalid worksheet columns element.");
+                continue;
+            }
+
+            if (reader.ElementType == typeof(SheetViews))
+            {
+                sheetViews = reader.LoadCurrentElement() as SheetViews
+                    ?? throw new InvalidDataException("Invalid worksheet views element.");
+                continue;
+            }
+
+            if (reader.ElementType != typeof(Row))
+                continue;
+
+            Row row = reader.LoadCurrentElement() as Row
+                ?? throw new InvalidDataException("Invalid worksheet row element.");
+            int rowIndex = Math.Max(0, (int)(row.RowIndex?.Value ?? 1U) - 1);
+            if (row.Height?.Value is > 0)
+                rowHeights[rowIndex] = PointsToPixels(row.Height.Value);
+
+            Dictionary<int, MaterializedCell>? materialized = null;
+            foreach (Cell cell in row.Elements<Cell>())
+            {
+                string? formula = NormalizeFormula(cell.CellFormula?.Text);
+                bool hasValue = cell.CellValue != null || cell.InlineString != null;
+                if (!hasValue && string.IsNullOrWhiteSpace(formula))
+                    continue;
+
+                int columnIndex = GetColumnIndex(cell.CellReference?.Value);
+                materialized ??= new Dictionary<int, MaterializedCell>();
+                materialized[columnIndex] = new MaterializedCell(
+                    GetCellText(cell, sharedStrings),
+                    formula,
+                    ReadCellFormat(workbookPart, cell.StyleIndex?.Value ?? 0));
+                lastContentRow = Math.Max(lastContentRow, rowIndex);
+                lastContentColumn = Math.Max(lastContentColumn, columnIndex);
+            }
+
+            if (materialized != null)
+                sparseRows[rowIndex] = materialized;
+        }
+
+        int rowCount = Math.Max(1, lastContentRow + 1);
+        int columnCount = Math.Max(1, lastContentColumn + 1);
+        var values = new List<IReadOnlyList<string>>(rowCount);
+        var formulas = new List<IReadOnlyList<string?>>(rowCount);
+        var formats = new List<IReadOnlyList<WorkbookCellFormat?>>(rowCount);
+        var heights = new List<double?>(rowCount);
+        for (int rowIndex = 0; rowIndex < rowCount; rowIndex++)
+        {
+            var rowValues = Enumerable.Repeat(string.Empty, columnCount).ToList();
+            var rowFormulas = Enumerable.Repeat<string?>(null, columnCount).ToList();
+            var rowFormats = Enumerable.Repeat<WorkbookCellFormat?>(null, columnCount).ToList();
+            if (sparseRows.TryGetValue(rowIndex, out Dictionary<int, MaterializedCell>? cells))
+            {
+                foreach ((int columnIndex, MaterializedCell cell) in cells)
+                {
+                    rowValues[columnIndex] = cell.Value;
+                    rowFormulas[columnIndex] = cell.Formula;
+                    rowFormats[columnIndex] = cell.Format;
+                }
+            }
+
+            values.Add(rowValues);
+            formulas.Add(rowFormulas);
+            formats.Add(rowFormats);
+            heights.Add(rowHeights.GetValueOrDefault(rowIndex));
+        }
+
+        return (
+            values,
+            formulas,
+            formats,
+            heights,
+            ReadColumnWidths(columns, columnCount),
+            ReadFreezePane(sheetViews));
+    }
+
+    private static WorkbookFreezePane? ReadFreezePane(SheetViews? sheetViews)
+    {
+        Pane? pane = sheetViews?
+            .Elements<SheetView>()
+            .Select(view => view.Pane)
+            .FirstOrDefault(candidate => candidate != null);
+        if (pane == null ||
+            (pane.State?.Value != PaneStateValues.Frozen &&
+             pane.State?.Value != PaneStateValues.FrozenSplit))
+        {
+            return null;
+        }
+
+        int frozenRows = Math.Max(0, (int)Math.Round(pane.VerticalSplit?.Value ?? 0));
+        int frozenColumns = Math.Max(0, (int)Math.Round(pane.HorizontalSplit?.Value ?? 0));
+        return frozenRows == 0 && frozenColumns == 0
+            ? null
+            : new WorkbookFreezePane(frozenRows, frozenColumns, pane.TopLeftCell?.Value);
     }
 
     private static WorkbookFreezePane? ReadFreezePane(Worksheet worksheet)
@@ -174,12 +308,134 @@ public sealed class OpenXmlWorkbookReader : IWorkbookEditor
     }
 
     public void ApplyCellEdits(string filePath, IReadOnlyList<WorkbookCellEdit> edits)
+        => ApplyChanges(filePath, edits, [], []);
+
+    public void ApplyChanges(
+        string filePath,
+        IReadOnlyList<WorkbookCellEdit> cellEdits,
+        IReadOnlyList<WorkbookCellFormatEdit> formatEdits,
+        IReadOnlyList<WorkbookSheetLayoutEdit> layoutEdits)
     {
-        if (edits.Count == 0)
+        if (cellEdits.Count == 0 && formatEdits.Count == 0 && layoutEdits.Count == 0)
             return;
 
         using SpreadsheetDocument document = SpreadsheetDocument.Open(filePath, true);
         WorkbookPart workbookPart = GetWorkbookPart(document);
+        if (cellEdits.Count > 0 && formatEdits.Count == 0 && layoutEdits.Count == 0)
+            ApplyCellEditsStreaming(workbookPart, cellEdits);
+        else
+            ApplyCellEdits(workbookPart, cellEdits);
+        ApplyCellFormats(workbookPart, formatEdits);
+        ApplySheetLayouts(workbookPart, layoutEdits);
+
+        if (cellEdits.Count > 0)
+            MarkWorkbookForRecalculation(workbookPart);
+        GetWorkbook(workbookPart).Save();
+    }
+
+    private static void ApplyCellEditsStreaming(
+        WorkbookPart workbookPart,
+        IReadOnlyList<WorkbookCellEdit> edits)
+    {
+        foreach (IGrouping<string, WorkbookCellEdit> sheetEdits in edits.GroupBy(
+                     edit => edit.SheetName,
+                     StringComparer.OrdinalIgnoreCase))
+        {
+            Sheet sheet = ResolveSheet(workbookPart, sheetEdits.Key);
+            WorksheetPart worksheetPart = (WorksheetPart)workbookPart.GetPartById(sheet.Id!);
+            var pendingRows = new SortedDictionary<int, List<(int Column, WorkbookCellEdit Edit)>>();
+            foreach (WorkbookCellEdit edit in sheetEdits)
+            {
+                (int rowIndex, int columnIndex, _) = ParseCellReference(edit.CellReference);
+                if (!pendingRows.TryGetValue(rowIndex, out List<(int Column, WorkbookCellEdit Edit)>? rowEdits))
+                {
+                    rowEdits = [];
+                    pendingRows[rowIndex] = rowEdits;
+                }
+
+                rowEdits.Add((columnIndex, edit));
+            }
+
+            using var transformed = new MemoryStream();
+            using (OpenXmlReader reader = OpenXmlReader.Create(worksheetPart))
+            using (OpenXmlWriter writer = OpenXmlWriter.Create(transformed))
+            {
+                writer.WriteStartDocument();
+                while (reader.Read())
+                {
+                    if (reader.IsStartElement && reader.ElementType == typeof(Row))
+                    {
+                        Row row = reader.LoadCurrentElement() as Row
+                            ?? throw new InvalidDataException("Invalid worksheet row element.");
+                        int rowIndex = Math.Max(0, (int)(row.RowIndex?.Value ?? 1U) - 1);
+                        WritePendingRowsBefore(writer, pendingRows, rowIndex);
+                        if (pendingRows.Remove(rowIndex, out List<(int Column, WorkbookCellEdit Edit)>? rowEdits))
+                            ApplyEditsToRow(row, rowIndex, rowEdits);
+                        writer.WriteElement(row);
+                        continue;
+                    }
+
+                    if (reader.IsEndElement && reader.ElementType == typeof(SheetData))
+                    {
+                        WritePendingRowsBefore(writer, pendingRows, int.MaxValue);
+                        writer.WriteEndElement();
+                        continue;
+                    }
+
+                    if (reader.IsStartElement)
+                    {
+                        writer.WriteStartElement(reader);
+                        string text = reader.GetText();
+                        if (text.Length > 0)
+                            writer.WriteString(text);
+                    }
+                    else if (reader.IsEndElement)
+                    {
+                        writer.WriteEndElement();
+                    }
+                }
+            }
+
+            transformed.Position = 0;
+            using Stream destination = worksheetPart.GetStream(FileMode.Create, FileAccess.Write);
+            transformed.CopyTo(destination);
+        }
+    }
+
+    private static void WritePendingRowsBefore(
+        OpenXmlWriter writer,
+        SortedDictionary<int, List<(int Column, WorkbookCellEdit Edit)>> pendingRows,
+        int exclusiveRowIndex)
+    {
+        int[] rowIndexes = pendingRows.Keys
+            .TakeWhile(rowIndex => rowIndex < exclusiveRowIndex)
+            .ToArray();
+        foreach (int rowIndex in rowIndexes)
+        {
+            var row = new Row { RowIndex = (uint)rowIndex + 1 };
+            ApplyEditsToRow(row, rowIndex, pendingRows[rowIndex]);
+            writer.WriteElement(row);
+            pendingRows.Remove(rowIndex);
+        }
+    }
+
+    private static void ApplyEditsToRow(
+        Row row,
+        int rowIndex,
+        IReadOnlyList<(int Column, WorkbookCellEdit Edit)> edits)
+    {
+        foreach ((int columnIndex, WorkbookCellEdit edit) in edits.OrderBy(item => item.Column))
+        {
+            Cell cell = GetOrCreateCell(row, rowIndex, columnIndex);
+            cell.CellReference = ParseCellReference(edit.CellReference).Reference;
+            SetCellInput(cell, edit.Input, edit.CachedValue);
+        }
+    }
+
+    private static void ApplyCellEdits(
+        WorkbookPart workbookPart,
+        IReadOnlyList<WorkbookCellEdit> edits)
+    {
         foreach (IGrouping<string, WorkbookCellEdit> sheetEdits in edits.GroupBy(
                      edit => edit.SheetName,
                      StringComparer.OrdinalIgnoreCase))
@@ -200,22 +456,18 @@ public sealed class OpenXmlWorkbookReader : IWorkbookEditor
 
             worksheet.Save();
         }
-
-        CalculationProperties calculation = GetWorkbook(workbookPart).CalculationProperties
-            ?? GetWorkbook(workbookPart).AppendChild(new CalculationProperties());
-        calculation.ForceFullCalculation = true;
-        calculation.FullCalculationOnLoad = true;
-        calculation.CalculationId = 0;
-        GetWorkbook(workbookPart).Save();
     }
 
     public void ApplyCellFormats(string filePath, IReadOnlyList<WorkbookCellFormatEdit> edits)
+        => ApplyChanges(filePath, [], edits, []);
+
+    private static void ApplyCellFormats(
+        WorkbookPart workbookPart,
+        IReadOnlyList<WorkbookCellFormatEdit> edits)
     {
         if (edits.Count == 0)
             return;
 
-        using SpreadsheetDocument document = SpreadsheetDocument.Open(filePath, true);
-        WorkbookPart workbookPart = GetWorkbookPart(document);
         WorkbookStylesPart stylesPart = workbookPart.WorkbookStylesPart
             ?? workbookPart.AddNewPart<WorkbookStylesPart>();
         Stylesheet styles = stylesPart.Stylesheet ??= CreateDefaultStylesheet();
@@ -343,7 +595,6 @@ public sealed class OpenXmlWorkbookReader : IWorkbookEditor
         }
 
         styles.Save();
-        GetWorkbook(workbookPart).Save();
     }
 
     private static uint ResolveNumberFormatId(Stylesheet styles, string formatCode)
@@ -390,12 +641,15 @@ public sealed class OpenXmlWorkbookReader : IWorkbookEditor
     }
 
     public void ApplySheetLayouts(string filePath, IReadOnlyList<WorkbookSheetLayoutEdit> edits)
+        => ApplyChanges(filePath, [], [], edits);
+
+    private static void ApplySheetLayouts(
+        WorkbookPart workbookPart,
+        IReadOnlyList<WorkbookSheetLayoutEdit> edits)
     {
         if (edits.Count == 0)
             return;
 
-        using SpreadsheetDocument document = SpreadsheetDocument.Open(filePath, true);
-        WorkbookPart workbookPart = GetWorkbookPart(document);
         foreach (WorkbookSheetLayoutEdit edit in edits)
         {
             Sheet sheet = ResolveSheet(workbookPart, edit.SheetName);
@@ -420,6 +674,15 @@ public sealed class OpenXmlWorkbookReader : IWorkbookEditor
 
             worksheet.Save();
         }
+    }
+
+    private static void MarkWorkbookForRecalculation(WorkbookPart workbookPart)
+    {
+        CalculationProperties calculation = GetWorkbook(workbookPart).CalculationProperties
+            ?? GetWorkbook(workbookPart).AppendChild(new CalculationProperties());
+        calculation.ForceFullCalculation = true;
+        calculation.FullCalculationOnLoad = true;
+        calculation.CalculationId = 0;
     }
 
     private static void ApplyFreezePane(Worksheet worksheet, WorkbookFreezePane? freezePane)
@@ -749,12 +1012,15 @@ public sealed class OpenXmlWorkbookReader : IWorkbookEditor
     }
 
     private static IReadOnlyList<double?> ReadColumnWidths(Worksheet? worksheet, int columnCount)
+        => ReadColumnWidths(worksheet?.GetFirstChild<Columns>(), columnCount);
+
+    private static IReadOnlyList<double?> ReadColumnWidths(Columns? columns, int columnCount)
     {
         if (columnCount <= 0)
             return [];
 
         var widths = Enumerable.Repeat<double?>(null, columnCount).ToList();
-        foreach (Column column in worksheet?.GetFirstChild<Columns>()?.Elements<Column>() ?? [])
+        foreach (Column column in columns?.Elements<Column>() ?? [])
         {
             if (column.Width?.Value is not > 0)
                 continue;
@@ -768,6 +1034,11 @@ public sealed class OpenXmlWorkbookReader : IWorkbookEditor
 
         return widths;
     }
+
+    private sealed record MaterializedCell(
+        string Value,
+        string? Formula,
+        WorkbookCellFormat Format);
 
     private static void ApplyColumnWidths(Worksheet worksheet, IReadOnlyList<double?>? widths)
     {

@@ -312,8 +312,9 @@
             </TabControl>
 
             <Grid Grid.Row="1">
-                <Grid IsVisible="{Binding IsMainTabSelected}"
-                      RowDefinitions="184,*"
+                <UserControl x:Name="MainTabView"
+                             IsVisible="{Binding IsMainTabSelected}">
+                <Grid RowDefinitions="184,*"
                       RowSpacing="6">
                     <Border Background="#FFFFFF"
                             BorderBrush="#D9DEE8"
@@ -352,19 +353,31 @@
                                    ColumnSpacing="6">
                                 <TextBlock Text="List Docx:"
                                            VerticalAlignment="Center" />
-                                <AutoCompleteBox Grid.Column="1"
-                                                 x:Name="WordDocumentCombo"
-                                                 ItemsSource="{Binding WordDocuments}"
-                                                 SelectedItem="{Binding SelectedWordDocument}"
-                                                 ValueMemberBinding="{Binding Name}"
-                                                 MinimumPrefixLength="0"
-                                                 MinimumPopulateDelay="0"
-                                                 FilterMode="ContainsOrdinal"
-                                                 IsTextCompletionEnabled="True"
-                                                 ClearSelectionOnLostFocus="False"
-                                                 ToolTip.Tip="{Binding WordFolderPath}"
-                                                 KeyDown="WordDocumentCombo_KeyDown"
-                                                 PointerWheelChanged="WordDocumentCombo_PointerWheelChanged" />
+                                <Grid Grid.Column="1" ColumnDefinitions="*,28">
+                                    <AutoCompleteBox x:Name="WordDocumentCombo"
+                                                     ItemsSource="{Binding WordDocuments}"
+                                                     SelectedItem="{Binding SelectedWordDocument, Mode=TwoWay}"
+                                                     ValueMemberBinding="{Binding Name}"
+                                                     MinimumPrefixLength="0"
+                                                     MinimumPopulateDelay="0"
+                                                     FilterMode="ContainsOrdinal"
+                                                     IsTextCompletionEnabled="True"
+                                                     ClearSelectionOnLostFocus="False"
+                                                     ToolTip.Tip="{Binding WordFolderPath}"
+                                                     SelectionChanged="WordDocumentCombo_SelectionChanged"
+                                                     DropDownClosed="WordDocumentCombo_DropDownClosed"
+                                                     PointerPressed="WordDocumentCombo_PointerPressed"
+                                                     KeyDown="WordDocumentCombo_KeyDown"
+                                                     PointerWheelChanged="WordDocumentCombo_PointerWheelChanged" />
+                                    <Button Grid.Column="1"
+                                            x:Name="WordDocumentDropDownButton"
+                                            Padding="4"
+                                            MinWidth="28"
+                                            ToolTip.Tip="Mo danh sach file Word"
+                                            Click="WordDocumentDropDown_Click">
+                                        <PathIcon Width="14" Height="14" Data="{StaticResource IconChevronDown}" />
+                                    </Button>
+                                </Grid>
                                 <TextBlock Grid.Column="2"
                                            Text="Section:"
                                            VerticalAlignment="Center" />
@@ -528,9 +541,11 @@
                         </Grid>
                     </Border>
                 </Grid>
+                </UserControl>
 
-                <Grid IsVisible="{Binding IsDocumentTabSelected}"
-                      RowDefinitions="Auto,*"
+                <UserControl x:Name="DocumentTabView"
+                             IsVisible="{Binding IsDocumentTabSelected}">
+                <Grid RowDefinitions="Auto,*"
                       RowSpacing="6">
                     <Border Background="#FFFFFF"
                             BorderBrush="#D9DEE8"
@@ -850,9 +865,11 @@
                     </Border>
 
                 </Grid>
+                </UserControl>
 
-                <Grid IsVisible="{Binding IsFieldListTabSelected}"
-                      RowDefinitions="Auto,*"
+                <UserControl x:Name="FieldListTabView"
+                             IsVisible="{Binding IsFieldListTabSelected}">
+                <Grid RowDefinitions="Auto,*"
                       RowSpacing="6">
                     <Border Background="#FFFFFF"
                             BorderBrush="#D9DEE8"
@@ -970,6 +987,7 @@
                         </DataGrid.Columns>
                     </DataGrid>
                 </Grid>
+                </UserControl>
             </Grid>
         </Grid>
     </DockPanel>

@@ -1,5 +1,6 @@
 using System.Reflection;
 using Avalonia.Controls;
+using Avalonia.Input;
 using H2.Desktop.Controls;
 using H2.Desktop.ViewModels;
 using H2.Documents;
@@ -108,6 +109,37 @@ public sealed class SpreadsheetCellDisplayTests
     }
 
     [Fact]
+    public void NativeEditor_EnterCommitsWhileAltEnterInsertsLineBreak()
+    {
+        var cell = new SpreadsheetCellViewModel(
+            -1,
+            0,
+            "Before",
+            null,
+            new WorkbookCellFormat(0),
+            (_, _, _) => { });
+        var row = new SpreadsheetRowViewModel(0, [cell], 48, (_, _) => { });
+        var viewport = new VirtualSpreadsheetViewport();
+        viewport.SetSheet("TTC", ["Field"], [row], [180], null);
+
+        BeginViewportEdit(viewport);
+        TextBox editor = GetViewportEditor(viewport);
+        editor.Text = "Line 1";
+        editor.CaretIndex = editor.Text.Length;
+        InvokeEditorKey(viewport, editor, Key.Enter, KeyModifiers.Alt);
+
+        Assert.True(editor.IsVisible);
+        Assert.Equal($"Line 1{Environment.NewLine}", editor.Text);
+        Assert.Equal("Before", cell.Value);
+
+        editor.Text += "Line 2";
+        InvokeEditorKey(viewport, editor, Key.Enter, KeyModifiers.None);
+
+        Assert.False(editor.IsVisible);
+        Assert.Equal($"Line 1{Environment.NewLine}Line 2", cell.Value);
+    }
+
+    [Fact]
     public void SavedCellDelta_UpdatesInPlaceWithoutCreatingAnotherEdit()
     {
         int editCount = 0;
@@ -191,4 +223,23 @@ public sealed class SpreadsheetCellDisplayTests
         ];
         return new SpreadsheetRowViewModel(rowIndex + 1, cells, 24, (_, _) => { });
     }
+
+    private static void BeginViewportEdit(VirtualSpreadsheetViewport viewport)
+        => typeof(VirtualSpreadsheetViewport)
+            .GetMethod("BeginEdit", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(viewport, [false, null]);
+
+    private static TextBox GetViewportEditor(VirtualSpreadsheetViewport viewport)
+        => (TextBox)typeof(VirtualSpreadsheetViewport)
+            .GetField("_editor", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(viewport)!;
+
+    private static void InvokeEditorKey(
+        VirtualSpreadsheetViewport viewport,
+        TextBox editor,
+        Key key,
+        KeyModifiers modifiers)
+        => typeof(VirtualSpreadsheetViewport)
+            .GetMethod("Editor_KeyDown", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(viewport, [editor, new KeyEventArgs { Key = key, KeyModifiers = modifiers }]);
 }

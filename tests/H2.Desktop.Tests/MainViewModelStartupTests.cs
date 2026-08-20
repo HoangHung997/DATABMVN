@@ -747,6 +747,53 @@ public sealed class MainViewModelStartupTests
     }
 
     [Fact]
+    public async Task SharedRamSession_TabSwitchDoesNotWriteSourceAndAsyncSaveKeepsCellIdentity()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "h2-shared-session-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            string workbookPath = Path.Combine(root, "data.dlda");
+            CreateWorkbook(workbookPath, includeExtraSheet: true);
+            byte[] sourceBefore = File.ReadAllBytes(workbookPath);
+            MainViewModel viewModel = new(new PlatformServiceSet(
+                new FakeWordIntegration(),
+                new UnsupportedFileAssociationService(),
+                new CommandOnlyHotkeyService(),
+                new TraceAppLogger()));
+
+            viewModel.LoadWorkbook(workbookPath);
+            SpreadsheetRowViewModel mainRow = viewModel.SpreadsheetRows[0];
+            SpreadsheetCellViewModel mainCell = mainRow.Cells[1];
+            viewModel.EnterDocumentTab();
+            SpreadsheetCellViewModel documentCell = viewModel.DocumentSpreadsheetRows[1].Cells[1];
+
+            Assert.Same(mainCell, documentCell);
+            documentCell.Input = "RAM shared edit";
+            viewModel.RestoreMainSheetAfterDocument();
+
+            Assert.Same(mainRow, viewModel.SpreadsheetRows[0]);
+            Assert.Equal("RAM shared edit", viewModel.SpreadsheetRows[0].Cells[1].Value);
+            Assert.Equal(sourceBefore, File.ReadAllBytes(workbookPath));
+            Assert.True(viewModel.IsWorkbookDirty);
+            Assert.True(viewModel.HasUnsavedSourceChanges);
+
+            Assert.True(await viewModel.SaveWorkbookAsync());
+
+            Assert.Same(mainRow, viewModel.SpreadsheetRows[0]);
+            Assert.False(viewModel.IsWorkbookDirty);
+            Assert.False(viewModel.HasUnsavedSourceChanges);
+            Assert.Equal(
+                "RAM shared edit",
+                new OpenXmlWorkbookReader().ReadTable(workbookPath, "TTC").Rows[0][1]);
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
+    [Fact]
     public void DocumentSaveOnSameMainSheet_UpdatesCellsWithoutRebuildingRows()
     {
         string root = Path.Combine(Path.GetTempPath(), "h2-desktop-tests-" + Guid.NewGuid().ToString("N"));

@@ -25,7 +25,6 @@ public partial class MainWindow : Window
 {
     private MainViewModel? _attachedViewModel;
     private int _previousTabIndex;
-    private bool _documentSessionPending;
     private bool _syncingWordSelection;
     private readonly DispatcherTimer _fieldSelectionTimer;
     private SpreadsheetRowViewModel? _contextInsertRow;
@@ -46,12 +45,21 @@ public partial class MainWindow : Window
     private Control? _rowResizeHandle;
     private Point _rowResizeStart;
     private double _rowResizeStartHeight;
+    private bool _closeApproved;
+    private bool _closePromptOpen;
 
     private readonly record struct MainGridViewState(
         int RowNumber,
         int ColumnDisplayIndex,
         Vector Offset,
         double ZoomPercent);
+
+    private enum SavePromptChoice
+    {
+        Cancel,
+        Save,
+        Discard
+    }
 
     public MainWindow()
     {
@@ -66,7 +74,12 @@ public partial class MainWindow : Window
             handledEventsToo: true);
         _fieldSelectionTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1600) };
         _fieldSelectionTimer.Tick += FieldSelectionTimer_Tick;
-        Closed += (_, _) => _fieldSelectionTimer.Stop();
+        Closing += MainWindow_Closing;
+        Closed += (_, _) =>
+        {
+            _fieldSelectionTimer.Stop();
+            (DataContext as MainViewModel)?.CloseInMemoryWorkbook();
+        };
         _previousTabIndex = MainTabs.SelectedIndex;
         AttachViewModel();
     }
@@ -428,7 +441,7 @@ public partial class MainWindow : Window
             e.Handled = true;
             await SaveWorkbookSessionAsync(
                 saveVm,
-                recalculate: true,
+                recalculate: false,
                 documentSession: saveVm.SelectedTabIndex == 1);
         }
         else if (ctrl && e.Key == Key.Enter && DataContext is MainViewModel vm)
@@ -484,13 +497,99 @@ public partial class MainWindow : Window
         if (documentSession)
             DocumentViewport.CommitPendingEdit();
         CaptureNativeColumnWidths(viewModel);
-        viewModel.SaveWorkbookCommand.Execute(null);
-        if (viewModel.IsWorkbookDirty)
+        if (!await viewModel.SaveWorkbookAsync())
             return false;
 
         if (recalculate)
             await viewModel.RecalculateWorkbookAsync();
         return true;
+    }
+
+    private async void MainWindow_Closing(object? sender, WindowClosingEventArgs e)
+    {
+        if (_closeApproved)
+            return;
+
+        if (_closePromptOpen)
+        {
+            e.Cancel = true;
+            return;
+        }
+
+        if (DataContext is not MainViewModel viewModel ||
+            (!viewModel.IsWorkbookDirty && !viewModel.HasUnsavedSourceChanges))
+        {
+            return;
+        }
+
+        e.Cancel = true;
+        _closePromptOpen = true;
+        try
+        {
+            SavePromptChoice choice = await ShowUnsavedChangesDialogAsync();
+            if (choice == SavePromptChoice.Cancel)
+                return;
+
+            if (choice == SavePromptChoice.Save)
+            {
+                bool saved = await SaveWorkbookSessionAsync(
+                    viewModel,
+                    recalculate: false,
+                    documentSession: viewModel.SelectedTabIndex == 1);
+                if (!saved || viewModel.IsWorkbookDirty || viewModel.HasUnsavedSourceChanges)
+                    return;
+            }
+
+            _closeApproved = true;
+            Close();
+        }
+        finally
+        {
+            _closePromptOpen = false;
+        }
+    }
+
+    private async Task<SavePromptChoice> ShowUnsavedChangesDialogAsync()
+    {
+        var saveButton = new Button { Content = "Luu", MinWidth = 76 };
+        var discardButton = new Button { Content = "Khong luu", MinWidth = 90 };
+        var cancelButton = new Button { Content = "Huy", MinWidth = 76 };
+        var dialog = new Window
+        {
+            Title = "DLDA",
+            Width = 410,
+            Height = 170,
+            CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = new Border
+            {
+                Padding = new Thickness(18),
+                Child = new StackPanel
+                {
+                    Spacing = 18,
+                    Children =
+                    {
+                        new TextBlock
+                        {
+                            Text = "File DLDA co thay doi chua duoc luu.",
+                            TextWrapping = TextWrapping.Wrap,
+                            FontSize = 14
+                        },
+                        new StackPanel
+                        {
+                            Orientation = Orientation.Horizontal,
+                            HorizontalAlignment = HorizontalAlignment.Right,
+                            Spacing = 8,
+                            Children = { saveButton, discardButton, cancelButton }
+                        }
+                    }
+                }
+            }
+        };
+        saveButton.Click += (_, _) => dialog.Close(SavePromptChoice.Save);
+        discardButton.Click += (_, _) => dialog.Close(SavePromptChoice.Discard);
+        cancelButton.Click += (_, _) => dialog.Close(SavePromptChoice.Cancel);
+        return await dialog.ShowDialog<SavePromptChoice>(this);
     }
 
     private async Task BrowseWorkbookAsync()
@@ -570,7 +669,6 @@ public partial class MainWindow : Window
         if (activeTab == 0)
         {
             RebuildGridColumns(MainGrid, viewModel, isReadOnly: true);
-            _configuredDocumentSheetName = null;
         }
         else if (activeTab == 1)
         {
@@ -584,7 +682,6 @@ public partial class MainWindow : Window
         if (activeTab == 0)
         {
             RebuildGridColumns(MainGrid, viewModel, isReadOnly: true);
-            _configuredDocumentSheetName = null;
         }
         else if (activeTab == 1)
         {
@@ -1121,27 +1218,20 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (_previousTabIndex == 1 && current != 1 && _documentSessionPending)
+        if (_previousTabIndex == 1 && current != 1)
         {
             DocumentViewport.PrepareForSheetChange();
-            bool saved = await SaveWorkbookSessionAsync(
-                viewModel,
-                recalculate: viewModel.IsWorkbookDirty,
-                documentSession: true);
-
-            if (saved && current == 0)
+            CaptureNativeColumnWidths(viewModel);
+            if (current == 0)
             {
                 viewModel.RestoreMainSheetAfterDocument();
                 RestoreMainGridState(viewModel);
             }
-            if (saved)
-                _documentSessionPending = false;
         }
 
         if (current == 1 && _previousTabIndex != 1)
         {
             CaptureMainGridState(viewModel);
-            _documentSessionPending = true;
             DocumentViewport.PrepareForSheetChange();
             await viewModel.PrepareDocumentTabAsync();
             if (MainTabs.SelectedIndex != 1)
@@ -1155,7 +1245,7 @@ public partial class MainWindow : Window
             }
             else
             {
-                ConfigureDocumentViewport(viewModel, force: true);
+                ConfigureDocumentViewport(viewModel, force: false);
             }
         }
 
@@ -1211,6 +1301,43 @@ public partial class MainWindow : Window
             viewModel.SelectAndActivateWordDocument(match);
             picker.SelectedItem = match;
             e.Handled = true;
+        }
+    }
+
+    private void WordDocumentCombo_PointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (sender is not AutoCompleteBox picker ||
+            !e.GetCurrentPoint(picker).Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+
+        Dispatcher.UIThread.Post(() => OpenWordDocumentDropDown(picker), DispatcherPriority.Background);
+    }
+
+    private void WordDocumentDropDown_Click(object? sender, RoutedEventArgs e)
+        => OpenWordDocumentDropDown(WordDocumentCombo);
+
+    private static void OpenWordDocumentDropDown(AutoCompleteBox picker)
+    {
+        picker.FilterMode = AutoCompleteFilterMode.None;
+        picker.PopulateComplete();
+        picker.IsDropDownOpen = true;
+        picker.Focus();
+    }
+
+    private void WordDocumentCombo_DropDownClosed(object? sender, EventArgs e)
+    {
+        if (sender is AutoCompleteBox picker)
+            picker.FilterMode = AutoCompleteFilterMode.ContainsOrdinal;
+    }
+
+    private void WordDocumentCombo_SelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (sender is AutoCompleteBox { SelectedItem: WordDocumentOption document } &&
+            DataContext is MainViewModel viewModel)
+        {
+            viewModel.SelectAndActivateWordDocument(document);
         }
     }
 

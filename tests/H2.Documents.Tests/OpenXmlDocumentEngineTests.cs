@@ -223,6 +223,32 @@ public sealed class OpenXmlWorkbookReaderTests
     }
 
     [Fact]
+    public void ApplyCellEditsStreaming_CreatesMissingCellsAndRowsInOrder()
+    {
+        using TestFixture fixture = TestFixture.Create();
+        var reader = new OpenXmlWorkbookReader();
+
+        reader.ApplyCellEdits(
+            fixture.WorkbookPath,
+            [
+                new WorkbookCellEdit("TTC", "E2", "new column"),
+                new WorkbookCellEdit("TTC", "B8", "new row")
+            ]);
+
+        WorkbookTableData table = reader.ReadTable(fixture.WorkbookPath, "TTC");
+        Assert.Equal("new column", table.Rows[0][4]);
+        Assert.Equal("new row", table.Rows[6][1]);
+
+        using SpreadsheetDocument verification = SpreadsheetDocument.Open(fixture.WorkbookPath, false);
+        uint[] rowIndexes = verification.WorkbookPart!.WorksheetParts.Single().Worksheet!
+            .GetFirstChild<SheetData>()!
+            .Elements<Row>()
+            .Select(row => row.RowIndex!.Value)
+            .ToArray();
+        Assert.Equal([1U, 2U, 3U, 4U, 5U, 8U], rowIndexes);
+    }
+
+    [Fact]
     public void ApplyCellFormats_PersistsHomeFormattingWithoutChangingValue()
     {
         using TestFixture fixture = TestFixture.Create();
@@ -395,6 +421,44 @@ public sealed class OpenXmlWorkbookReaderTests
         Assert.False(format.Underline);
         Assert.False(format.Strike);
         Assert.False(format.WrapText);
+    }
+
+    [Fact]
+    public void ReadTable_IgnoresFarStyleOnlyCellsWithoutRemovingThemOnTargetedSave()
+    {
+        using TestFixture fixture = TestFixture.Create();
+        using (SpreadsheetDocument document = SpreadsheetDocument.Open(fixture.WorkbookPath, true))
+        {
+            Worksheet worksheet = document.WorkbookPart!.WorksheetParts.Single().Worksheet!;
+            Row row = worksheet.GetFirstChild<SheetData>()!
+                .Elements<Row>()
+                .Single(item => item.RowIndex?.Value == 4);
+            row.Append(new Cell
+            {
+                CellReference = "XFD4",
+                StyleIndex = 5
+            });
+            worksheet.Save();
+        }
+
+        var reader = new OpenXmlWorkbookReader();
+        WorkbookTableData table = reader.ReadTable(fixture.WorkbookPath, "TTC");
+
+        Assert.Equal(3, table.Headers.Count);
+        Assert.All(table.Rows, row => Assert.Equal(3, row.Count));
+
+        reader.ApplyChanges(
+            fixture.WorkbookPath,
+            [new WorkbookCellEdit("TTC", "B2", "Edited")],
+            [],
+            []);
+
+        using SpreadsheetDocument verification = SpreadsheetDocument.Open(fixture.WorkbookPath, false);
+        Cell styleOnlyCell = verification.WorkbookPart!.WorksheetParts.Single().Worksheet!
+            .Descendants<Cell>()
+            .Single(item => item.CellReference?.Value == "XFD4");
+        Assert.Equal((uint)5, styleOnlyCell.StyleIndex?.Value);
+        Assert.Null(styleOnlyCell.CellValue);
     }
 
     [Fact]

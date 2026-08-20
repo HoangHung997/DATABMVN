@@ -50,10 +50,6 @@ public sealed partial class MainViewModel : ViewModelBase
     private Task<PreparedSpreadsheetGrid?>? _documentGridWarmupTask;
     private Task? _workbookGridPreloadTask;
     private int _workbookGeneration;
-    private readonly string _workbookSessionRoot;
-    private string? _workbookSourcePath;
-    private string? _workbookSessionPath;
-    private string? _workbookSessionFolder;
 
     public MainViewModel()
         : this(PlatformServiceFactory.CreateDefault())
@@ -64,10 +60,6 @@ public sealed partial class MainViewModel : ViewModelBase
     {
         _platformServices = platformServices;
         _logger = _platformServices.Logger;
-        _workbookSessionRoot = Path.Combine(
-            Path.GetTempPath(),
-            "H2-Ver2",
-            "WorkbookSessions");
         string? calculator = LibreOfficeHeadlessCalculator.FindExecutable();
         _useLibreOfficeKit = false;
         _spreadsheetEditorStatus = calculator == null
@@ -132,6 +124,9 @@ public sealed partial class MainViewModel : ViewModelBase
 
     [ObservableProperty]
     private bool _isUpdating;
+
+    [ObservableProperty]
+    private bool _isSavingWorkbook;
 
     [ObservableProperty]
     private double _updateProgress;
@@ -296,7 +291,12 @@ public sealed partial class MainViewModel : ViewModelBase
         try
         {
             string fullPath = ResolveExistingFile(path);
-            CleanupWorkbookSession();
+            byte[] workbookBytes = File.ReadAllBytes(fullPath);
+            IReadOnlyList<WorkbookTableData> tables;
+            using (var workbookStream = new MemoryStream(workbookBytes, writable: false))
+                tables = _workbookReader.ReadTables(workbookStream);
+
+            CloseInMemoryWorkbook();
             _sheetTableCache.Clear();
             _sheetGridCache.Clear();
             _documentGridWarmupTask = null;
@@ -312,13 +312,14 @@ public sealed partial class MainViewModel : ViewModelBase
             IsWorkbookDirty = false;
             HasUnsavedSourceChanges = false;
             _documentSheetName = null;
-            PrepareWorkbookSession(fullPath);
             WorkbookPath = fullPath;
-            OpenCalculationWorkbook(ActiveWorkbookPath);
+            foreach (WorkbookTableData table in tables)
+                _sheetTableCache[table.Name] = table;
+            OpenCalculationWorkbook(tables);
             AddRecent(fullPath);
 
-            RefreshWorkbookSheetList(preserveSelected: false);
-            QueueWorkbookGridPreload();
+            RefreshWorkbookSheetList(tables.Select(table => table.Name), preserveSelected: false);
+            _workbookGridPreloadTask = Task.CompletedTask;
             if (_activeTableData != null)
                 PublishWorkbookToBridge(_activeTableData);
             RefreshWordDocuments(Path.GetDirectoryName(fullPath));
@@ -332,67 +333,6 @@ public sealed partial class MainViewModel : ViewModelBase
         {
             _logger.Error($"Could not load workbook '{path}'.", ex);
             StatusMessage = $"Workbook error: {ex.Message}";
-        }
-    }
-
-    private void PrepareWorkbookSession(string sourcePath)
-    {
-        string normalizedSourcePath = ResolveExistingFile(sourcePath);
-        _workbookSourcePath = normalizedSourcePath;
-        _workbookSessionPath = null;
-        _workbookSessionFolder = null;
-
-        _workbookSessionFolder = Path.Combine(
-            _workbookSessionRoot,
-            $"{Path.GetFileNameWithoutExtension(normalizedSourcePath)}_{DateTime.UtcNow:yyyyMMdd_HHmmss}_{Guid.NewGuid():N}");
-        Directory.CreateDirectory(_workbookSessionFolder);
-        _workbookSessionPath = Path.Combine(_workbookSessionFolder, Path.GetFileName(normalizedSourcePath));
-
-        if (string.Equals(normalizedSourcePath, _workbookSessionPath, StringComparison.OrdinalIgnoreCase))
-            return;
-
-        try
-        {
-            File.Copy(normalizedSourcePath, _workbookSessionPath, overwrite: true);
-        }
-        catch
-        {
-            CleanupWorkbookSession();
-            throw;
-        }
-    }
-
-    private void SaveActiveSessionToSource()
-    {
-        if (string.IsNullOrWhiteSpace(_workbookSourcePath) || string.IsNullOrWhiteSpace(_workbookSessionPath))
-            throw new InvalidOperationException("No active workbook session to save.");
-
-        if (string.Equals(_workbookSourcePath, _workbookSessionPath, StringComparison.OrdinalIgnoreCase))
-            return;
-
-        string targetFolder = Path.GetDirectoryName(_workbookSourcePath)
-            ?? throw new InvalidOperationException("Workbook folder is unavailable.");
-        Directory.CreateDirectory(targetFolder);
-        File.Copy(_workbookSessionPath, _workbookSourcePath, overwrite: true);
-    }
-
-    private void CleanupWorkbookSession()
-    {
-        string? folderToDelete = _workbookSessionFolder;
-        _workbookSessionFolder = null;
-        _workbookSessionPath = null;
-        _workbookSourcePath = null;
-        if (string.IsNullOrWhiteSpace(folderToDelete))
-            return;
-
-        try
-        {
-            if (Directory.Exists(folderToDelete))
-                Directory.Delete(folderToDelete, recursive: true);
-        }
-        catch (Exception ex)
-        {
-            _logger.Warning($"Could not cleanup workbook session '{folderToDelete}': {ex.Message}");
         }
     }
 
@@ -505,92 +445,43 @@ public sealed partial class MainViewModel : ViewModelBase
     [RelayCommand]
     private void ReloadWorkbook()
     {
-        if (string.IsNullOrWhiteSpace(SelectedSheet))
+        if (string.IsNullOrWhiteSpace(WorkbookPath) || string.IsNullOrWhiteSpace(SelectedSheet))
         {
             StatusMessage = "Select a workbook sheet first.";
             return;
         }
 
+        string workbookPath = WorkbookPath;
+        string selectedSheet = SelectedSheet;
+
         if (IsWorkbookDirty)
         {
             SaveWorkbook();
             if (IsWorkbookDirty)
-            return;
+                return;
         }
 
-        _sheetTableCache.Clear();
-        OpenCalculationWorkbook(ActiveWorkbookPath);
-        LoadSheet(SelectedSheet);
-        if (_activeTableData != null)
-            PublishWorkbookToBridge(_activeTableData);
+        LoadWorkbook(workbookPath);
+        string? restoredSheet = SheetNames.FirstOrDefault(name =>
+            name.Equals(selectedSheet, StringComparison.OrdinalIgnoreCase));
+        if (!string.IsNullOrWhiteSpace(restoredSheet) &&
+            !string.Equals(SelectedSheet, restoredSheet, StringComparison.OrdinalIgnoreCase))
+        {
+            SelectedSheet = restoredSheet;
+        }
     }
 
     [RelayCommand]
     private void SaveWorkbook()
     {
+        if (IsSavingWorkbook)
+            return;
+
         try
         {
-            string activeWorkbookPath = ActiveWorkbookPath;
-            bool hadPendingEdits = IsWorkbookDirty;
-            if (string.IsNullOrWhiteSpace(activeWorkbookPath) || string.IsNullOrWhiteSpace(SelectedSheet))
-            {
-                StatusMessage = "Select a workbook first.";
-                return;
-            }
-
-            CacheActiveTable();
-            if (_pendingCellInputs.Count > 0)
-            {
-                _workbookReader.ApplyCellEdits(
-                    activeWorkbookPath,
-                    _pendingCellInputs.Select(item => new WorkbookCellEdit(
-                        item.Key.Sheet,
-                        CellReference(item.Key.Row, item.Key.Column),
-                        item.Value,
-                        GetDocumentCell(item.Key.Row, item.Key.Column)?.CalculatedRawValue)).ToList());
-            }
-
-            if (_pendingCellFormats.Count > 0)
-            {
-                _workbookReader.ApplyCellFormats(
-                    activeWorkbookPath,
-                    _pendingCellFormats.Select(item => ToAbsoluteFormatEdit(
-                        item.Key.Sheet,
-                        CellReference(item.Key.Row, item.Key.Column),
-                        item.Value)).ToList());
-            }
-
-            if (_dirtyLayoutSheets.Count > 0)
-            {
-                List<WorkbookSheetLayoutEdit> layouts = _dirtyLayoutSheets
-                    .Where(_sheetTableCache.ContainsKey)
-                    .Select(sheetName =>
-                    {
-                        WorkbookTableData table = _sheetTableCache[sheetName];
-                        return new WorkbookSheetLayoutEdit(
-                            sheetName,
-                            table.ColumnWidths ?? [],
-                            table.RowHeights ?? [],
-                            table.FreezePane,
-                            _dirtyFreezePaneSheets.Contains(sheetName));
-                    })
-                    .ToList();
-                _workbookReader.ApplySheetLayouts(activeWorkbookPath, layouts);
-            }
-
-            _pendingCellInputs.Clear();
-            _pendingCellFormats.Clear();
-            _dirtyLayoutSheets.Clear();
-            _dirtyFreezePaneSheets.Clear();
-            IsWorkbookDirty = false;
-            if (_activeTableData != null)
-                PublishWorkbookToBridge(_activeTableData);
-            if (hadPendingEdits)
-                HasUnsavedSourceChanges = string.Equals(ActiveWorkbookPath, WorkbookPath, StringComparison.OrdinalIgnoreCase) == false
-                    && !string.IsNullOrWhiteSpace(_workbookSourcePath);
-            PublishBridgeContext();
-            RefreshWindowTitle();
-            StatusMessage = $"Saved workbook: {Path.GetFileName(activeWorkbookPath)}";
+            WorkbookSaveBatch batch = CreateWorkbookSaveBatch();
+            WriteWorkbookSaveBatch(batch);
+            CompleteWorkbookSave(batch);
         }
         catch (Exception ex)
         {
@@ -602,55 +493,17 @@ public sealed partial class MainViewModel : ViewModelBase
     [RelayCommand(CanExecute = nameof(CanSaveWorkbookToSource))]
     private void SaveWorkbookToSource()
     {
-        try
+        if (!CanSaveWorkbookToSource())
         {
-            if (!CanSaveWorkbookToSource())
-            {
-                StatusMessage = "No source workbook is available.";
-                return;
-            }
-
-            if (string.IsNullOrWhiteSpace(ActiveWorkbookPath))
-            {
-                StatusMessage = "No active workbook to save.";
-                return;
-            }
-
-            if (!string.Equals(ActiveWorkbookPath, _workbookSessionPath, StringComparison.OrdinalIgnoreCase)
-                && !string.Equals(ActiveWorkbookPath, WorkbookPath, StringComparison.OrdinalIgnoreCase))
-            {
-                StatusMessage = "Workbook save path is invalid.";
-                return;
-            }
-
-            SaveWorkbook();
-            if (IsWorkbookDirty)
-                return;
-
-            if (string.IsNullOrWhiteSpace(_workbookSourcePath) ||
-                string.IsNullOrWhiteSpace(_workbookSessionPath))
-            {
-                StatusMessage = "No source workbook selected.";
-                return;
-            }
-
-            SaveActiveSessionToSource();
-            HasUnsavedSourceChanges = false;
-            PublishBridgeContext();
-            RefreshWindowTitle();
-            StatusMessage = $"Saved source workbook: {Path.GetFileName(_workbookSourcePath)}";
+            StatusMessage = "No source workbook is available.";
+            return;
         }
-        catch (Exception ex)
-        {
-            _logger.Error("Could not save workbook to source.", ex);
-            StatusMessage = $"Save-to-source error: {ex.Message}";
-        }
+
+        SaveWorkbook();
     }
 
     private bool CanSaveWorkbookToSource()
-        => !string.IsNullOrWhiteSpace(_workbookSourcePath) &&
-           !string.IsNullOrWhiteSpace(_workbookSessionPath) &&
-           !string.Equals(_workbookSourcePath, ActiveWorkbookPath, StringComparison.OrdinalIgnoreCase);
+        => !string.IsNullOrWhiteSpace(WorkbookPath) && File.Exists(WorkbookPath);
 
 
     public async Task<WorkbookRecalculationResult?> RecalculateWorkbookAsync()
@@ -710,13 +563,6 @@ public sealed partial class MainViewModel : ViewModelBase
             }
 
             SetUpdateProgress(10, "Kiem tra du lieu");
-            if (IsWorkbookDirty)
-            {
-                SaveWorkbook();
-                if (IsWorkbookDirty)
-                    return;
-            }
-
             SetUpdateProgress(20, "Mo lien ket Word");
             var fieldProgress = new Progress<WordUpdateProgress>(value =>
             {
@@ -905,9 +751,7 @@ public sealed partial class MainViewModel : ViewModelBase
     }
 
     private string ActiveWorkbookPath
-        => !string.IsNullOrWhiteSpace(_workbookSessionPath)
-            ? _workbookSessionPath
-            : WorkbookPath;
+        => WorkbookPath;
 
     private string ResolveActiveWorkbookSavePath(string? bridgePath)
     {
@@ -1056,9 +900,12 @@ public sealed partial class MainViewModel : ViewModelBase
             prepared.Generation != _workbookGeneration ||
             !prepared.SheetName.Equals(target, StringComparison.OrdinalIgnoreCase))
         {
-            WorkbookTableData table = _sheetTableCache.TryGetValue(target, out WorkbookTableData? cached)
-                ? cached
-                : await Task.Run(() => _workbookReader.ReadTable(ActiveWorkbookPath, target)).ConfigureAwait(true);
+            if (!_sheetTableCache.TryGetValue(target, out WorkbookTableData? table))
+            {
+                SpreadsheetEditorStatus = $"Native Grid + OpenXML - sheet {target} is not in the RAM session";
+                return;
+            }
+
             int generation = _workbookGeneration;
             prepared = await Task.Run(() => new PreparedSpreadsheetGrid(
                     generation,
@@ -1091,69 +938,10 @@ public sealed partial class MainViewModel : ViewModelBase
 
     private void QueueWorkbookGridPreload()
     {
-        if (string.IsNullOrWhiteSpace(ActiveWorkbookPath) ||
-            !File.Exists(ActiveWorkbookPath) ||
-            SheetNames.Count == 0)
-        {
-            _workbookGridPreloadTask = null;
-            return;
-        }
-
-        HashSet<string> missing = SheetNames
-            .Where(name => !_sheetTableCache.ContainsKey(name) || !_sheetGridCache.ContainsKey(name))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        if (missing.Count == 0)
-        {
-            if (_workbookGridPreloadTask is not { IsCompleted: false })
-                _workbookGridPreloadTask = Task.CompletedTask;
-            return;
-        }
-
-        if (_workbookGridPreloadTask is { IsCompleted: false })
-            return;
-
-        int generation = _workbookGeneration;
-        string workbookPath = ActiveWorkbookPath;
-        _workbookGridPreloadTask = PreloadWorkbookGridDataAsync(generation, workbookPath, missing);
-    }
-
-    private async Task PreloadWorkbookGridDataAsync(
-        int generation,
-        string workbookPath,
-        HashSet<string> missingSheets)
-    {
-        try
-        {
-            IReadOnlyList<WorkbookTableData> tables = await Task.Run(() =>
-            {
-                return _workbookReader.ReadTables(workbookPath)
-                    .Where(table => missingSheets.Contains(table.Name))
-                    .ToList();
-            });
-
-            if (_workbookGeneration != generation ||
-                !string.Equals(workbookPath, ActiveWorkbookPath, StringComparison.OrdinalIgnoreCase))
-            {
-                return;
-            }
-
-            foreach (WorkbookTableData table in tables)
-            {
-                if (missingSheets.Contains(table.Name))
-                    _sheetTableCache[table.Name] = table;
-            }
-
-            foreach (WorkbookTableData table in tables)
-            {
-                if (!_sheetGridCache.ContainsKey(table.Name))
-                    _sheetGridCache[table.Name] = CreateSpreadsheetGridState(table);
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.Warning($"Workbook preload failed: {ex.Message}");
-        }
+        // WorkbookTableData for every sheet is already resident in RAM. Creating a
+        // cell view-model for every auxiliary sheet at startup is expensive, so grid
+        // states are materialized only for sheets that Main or Document displays.
+        _workbookGridPreloadTask = Task.CompletedTask;
     }
 
     public string? PreferredDocumentSheet => SheetNames.FirstOrDefault(name =>
@@ -1536,6 +1324,11 @@ public sealed partial class MainViewModel : ViewModelBase
 
     private SpreadsheetGridState CreateSpreadsheetGridState(WorkbookTableData table)
     {
+        string sheetName = table.Name;
+        Action<int, int, string> cellChanged = (row, column, input) =>
+            OnSpreadsheetCellChanged(sheetName, row, column, input);
+        Action<int, double> rowHeightChanged = (row, height) =>
+            OnSpreadsheetRowHeightChanged(sheetName, row, height);
         int columnCount = Math.Max(
             table.Headers.Count,
             table.Rows.Select(row => row.Count).DefaultIfEmpty(0).Max());
@@ -1563,7 +1356,7 @@ public sealed partial class MainViewModel : ViewModelBase
                 header,
                 formula,
                 format,
-                OnSpreadsheetCellChanged));
+                cellChanged));
         }
 
         var dataRows = new ObservableCollection<SpreadsheetRowViewModel>();
@@ -1576,7 +1369,7 @@ public sealed partial class MainViewModel : ViewModelBase
             0,
             headerCells,
             headerHeight,
-            OnSpreadsheetRowHeightChanged));
+            rowHeightChanged));
         for (int rowIndex = 0; rowIndex < table.Rows.Count; rowIndex++)
         {
             IReadOnlyList<string> row = table.Rows[rowIndex];
@@ -1598,7 +1391,7 @@ public sealed partial class MainViewModel : ViewModelBase
                     value,
                     formula,
                     format,
-                    OnSpreadsheetCellChanged));
+                    cellChanged));
             }
 
             double height = table.RowHeights != null && rowIndex + 1 < table.RowHeights.Count &&
@@ -1609,7 +1402,7 @@ public sealed partial class MainViewModel : ViewModelBase
                 rowIndex + 1,
                 cells,
                 height,
-                OnSpreadsheetRowHeightChanged);
+                rowHeightChanged);
             dataRows.Add(rowViewModel);
             documentRows.Add(rowViewModel);
         }
@@ -1617,42 +1410,144 @@ public sealed partial class MainViewModel : ViewModelBase
         return new SpreadsheetGridState(headers, dataRows, documentRows);
     }
 
-    private void OnSpreadsheetCellChanged(int rowIndex, int columnIndex, string input)
+    private void OnSpreadsheetCellChanged(
+        string sheetName,
+        int rowIndex,
+        int columnIndex,
+        string input)
     {
-        if (_activeTableData == null)
+        if (!_sheetTableCache.ContainsKey(sheetName))
             return;
 
-        string sheetName = _activeTableData.Name;
         _pendingCellInputs[(sheetName, rowIndex, columnIndex)] = input;
-        if (rowIndex == -1 && columnIndex >= 0 && columnIndex < SheetColumnHeaders.Count)
+        if (rowIndex == -1 &&
+            _sheetGridCache.TryGetValue(sheetName, out SpreadsheetGridState? state) &&
+            columnIndex >= 0 && columnIndex < state.Headers.Count)
         {
-            SpreadsheetCellViewModel? headerCell = GetDocumentCell(rowIndex, columnIndex);
+            SpreadsheetCellViewModel? headerCell = GetDocumentCell(sheetName, rowIndex, columnIndex);
             string header = headerCell?.Value ?? string.Empty;
-            SheetColumnHeaders[columnIndex] = string.IsNullOrWhiteSpace(header)
+            state.Headers[columnIndex] = string.IsNullOrWhiteSpace(header)
                 ? $"Column {columnIndex + 1}"
                 : header;
         }
         UpdateCalculationValue(sheetName, rowIndex, columnIndex, input);
+        UpdateCachedCellInput(sheetName, rowIndex, columnIndex);
         if (_nativeBatchEditDepth > 0)
         {
             _nativeBatchChanged = true;
             IsWorkbookDirty = true;
+            HasUnsavedSourceChanges = true;
             return;
         }
-        CacheActiveTable();
         IsWorkbookDirty = true;
+        HasUnsavedSourceChanges = true;
         StatusMessage = $"Edited {CellReference(rowIndex, columnIndex)}";
     }
 
-    private void OnSpreadsheetRowHeightChanged(int rowIndex, double height)
+    private void OnSpreadsheetRowHeightChanged(string sheetName, int rowIndex, double height)
     {
-        if (_activeTableData == null || double.IsNaN(height) || height <= 0)
+        if (!_sheetTableCache.ContainsKey(sheetName) || double.IsNaN(height) || height <= 0)
             return;
 
-        _dirtyLayoutSheets.Add(_activeTableData.Name);
-        CacheActiveTable();
+        _dirtyLayoutSheets.Add(sheetName);
+        UpdateCachedRowHeight(sheetName, rowIndex, height);
         IsWorkbookDirty = true;
+        HasUnsavedSourceChanges = true;
         StatusMessage = $"Resized row {rowIndex + 2}";
+    }
+
+    private void UpdateCachedCellInput(string sheetName, int rowIndex, int columnIndex)
+    {
+        if (!_sheetTableCache.TryGetValue(sheetName, out WorkbookTableData? table) ||
+            GetDocumentCell(sheetName, rowIndex, columnIndex) is not { } cell)
+        {
+            return;
+        }
+
+        IReadOnlyList<string> headers = table.Headers;
+        IReadOnlyList<IReadOnlyList<string>> rows = table.Rows;
+        if (rowIndex < 0)
+        {
+            List<string> changedHeaders = headers.ToList();
+            EnsureListSize(changedHeaders, columnIndex + 1, string.Empty);
+            changedHeaders[columnIndex] = cell.Value;
+            headers = changedHeaders;
+        }
+        else
+        {
+            List<IReadOnlyList<string>> changedRows = rows.ToList();
+            EnsureListSize<IReadOnlyList<string>>(changedRows, rowIndex + 1, []);
+            List<string> changedRow = changedRows[rowIndex].ToList();
+            EnsureListSize(changedRow, columnIndex + 1, string.Empty);
+            changedRow[columnIndex] = cell.Value;
+            changedRows[rowIndex] = changedRow;
+            rows = changedRows;
+        }
+
+        int formulaRow = rowIndex + 1;
+        List<IReadOnlyList<string?>> formulas = table.Formulas?.ToList() ?? [];
+        EnsureListSize<IReadOnlyList<string?>>(formulas, formulaRow + 1, []);
+        List<string?> changedFormulaRow = formulas[formulaRow].ToList();
+        EnsureListSize<string?>(changedFormulaRow, columnIndex + 1, null);
+        changedFormulaRow[columnIndex] = cell.Formula;
+        formulas[formulaRow] = changedFormulaRow;
+
+        StoreCachedTable(table with
+        {
+            Headers = headers,
+            Rows = rows,
+            Formulas = formulas
+        });
+    }
+
+    private void UpdateCachedCellFormat(
+        string sheetName,
+        int rowIndex,
+        int columnIndex,
+        WorkbookCellFormat format)
+    {
+        if (!_sheetTableCache.TryGetValue(sheetName, out WorkbookTableData? table))
+            return;
+
+        int formatRow = rowIndex + 1;
+        List<IReadOnlyList<WorkbookCellFormat?>> formats = table.CellFormats?.ToList() ?? [];
+        EnsureListSize<IReadOnlyList<WorkbookCellFormat?>>(formats, formatRow + 1, []);
+        List<WorkbookCellFormat?> changedRow = formats[formatRow].ToList();
+        EnsureListSize<WorkbookCellFormat?>(changedRow, columnIndex + 1, null);
+        changedRow[columnIndex] = format;
+        formats[formatRow] = changedRow;
+        StoreCachedTable(table with { CellFormats = formats });
+    }
+
+    private void UpdateCachedRowHeight(string sheetName, int rowIndex, double height)
+    {
+        if (!_sheetTableCache.TryGetValue(sheetName, out WorkbookTableData? table))
+            return;
+
+        int heightIndex = rowIndex + 1;
+        List<double?> heights = table.RowHeights?.ToList() ?? [];
+        EnsureListSize<double?>(heights, heightIndex + 1, null);
+        heights[heightIndex] = height;
+        StoreCachedTable(table with { RowHeights = heights });
+    }
+
+    private void StoreCachedTable(WorkbookTableData table)
+    {
+        _sheetTableCache[table.Name] = table;
+        if (_activeTableData == null ||
+            !_activeTableData.Name.Equals(table.Name, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        _activeTableData = table;
+        _activeSheetData = BuildSheetData(table);
+    }
+
+    private static void EnsureListSize<T>(List<T> values, int requiredCount, T defaultValue)
+    {
+        while (values.Count < requiredCount)
+            values.Add(defaultValue);
     }
 
     [RelayCommand]
@@ -1734,8 +1629,7 @@ public sealed partial class MainViewModel : ViewModelBase
         if (_activeTableData == null)
             return null;
 
-        CacheActiveTable();
-        WorkbookTableData table = _activeTableData!;
+        WorkbookTableData table = _activeTableData;
         WorkbookFreezePane? current = table.FreezePane is { IsFrozen: true } pane ? pane : null;
         WorkbookFreezePane? requested;
 
@@ -1777,12 +1671,12 @@ public sealed partial class MainViewModel : ViewModelBase
             return requested;
         }
 
-        _activeTableData = table with { FreezePane = requested };
-        _sheetTableCache[table.Name] = _activeTableData;
+        StoreCachedTable(table with { FreezePane = requested });
         _dirtyLayoutSheets.Add(table.Name);
         _dirtyFreezePaneSheets.Add(table.Name);
         IsFreezePaneActive = requested is { IsFrozen: true };
         IsWorkbookDirty = true;
+        HasUnsavedSourceChanges = true;
         StatusMessage = IsFreezePaneActive
             ? $"Freeze enabled at {requested!.TopLeftCell}"
             : "Freeze disabled";
@@ -1808,6 +1702,7 @@ public sealed partial class MainViewModel : ViewModelBase
             return false;
         }
 
+        string sheetName = _activeTableData.Name;
         var widths = _activeColumnWidths.ToList();
         while (SheetColumnHeaders.Count < requiredCount)
         {
@@ -1819,7 +1714,7 @@ public sealed partial class MainViewModel : ViewModelBase
                 string.Empty,
                 null,
                 new WorkbookCellFormat(0),
-                OnSpreadsheetCellChanged));
+                (row, column, input) => OnSpreadsheetCellChanged(sheetName, row, column, input)));
 
             for (int rowIndex = 0; rowIndex < SpreadsheetRows.Count; rowIndex++)
             {
@@ -1829,7 +1724,7 @@ public sealed partial class MainViewModel : ViewModelBase
                     string.Empty,
                     null,
                     new WorkbookCellFormat(0),
-                    OnSpreadsheetCellChanged));
+                    (row, column, input) => OnSpreadsheetCellChanged(sheetName, row, column, input)));
             }
 
             widths.Add(null);
@@ -1847,6 +1742,7 @@ public sealed partial class MainViewModel : ViewModelBase
         if (_activeTableData == null || DocumentSpreadsheetRows.Count == 0)
             return changed;
 
+        string sheetName = _activeTableData.Name;
         bool rowsChanged = false;
         while (DocumentSpreadsheetRows.Count < requiredRowCount)
         {
@@ -1860,14 +1756,14 @@ public sealed partial class MainViewModel : ViewModelBase
                     string.Empty,
                     null,
                     new WorkbookCellFormat(0),
-                    OnSpreadsheetCellChanged));
+                    (row, column, input) => OnSpreadsheetCellChanged(sheetName, row, column, input)));
             }
 
             var row = new SpreadsheetRowViewModel(
                 rowIndex + 1,
                 cells,
                 double.NaN,
-                OnSpreadsheetRowHeightChanged);
+                (row, height) => OnSpreadsheetRowHeightChanged(sheetName, row, height));
             SpreadsheetRows.Add(row);
             DocumentSpreadsheetRows.Add(row);
             rowsChanged = true;
@@ -1883,20 +1779,204 @@ public sealed partial class MainViewModel : ViewModelBase
 
     private void OpenCalculationWorkbook(string path)
     {
-        _calculationWorkbook?.Dispose();
-        _calculationWorkbook = null;
+        CloseInMemoryWorkbook();
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
             return;
 
         try
         {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            _calculationWorkbook = new XLWorkbook(stream);
+            OpenCalculationWorkbook(_workbookReader.ReadTables(path));
         }
         catch (Exception ex)
         {
             _logger.Warning($"In-memory formula engine could not open '{path}': {ex.Message}");
         }
+    }
+
+    public async Task<bool> SaveWorkbookAsync()
+    {
+        if (IsSavingWorkbook)
+            return false;
+
+        try
+        {
+            WorkbookSaveBatch batch = CreateWorkbookSaveBatch();
+            IsSavingWorkbook = true;
+            StatusMessage = $"Saving workbook: {Path.GetFileName(batch.WorkbookPath)}";
+            await Task.Run(() => WriteWorkbookSaveBatch(batch));
+            CompleteWorkbookSave(batch);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("Could not save workbook.", ex);
+            StatusMessage = $"Save error: {ex.Message}";
+            return false;
+        }
+        finally
+        {
+            IsSavingWorkbook = false;
+        }
+    }
+
+    private WorkbookSaveBatch CreateWorkbookSaveBatch()
+    {
+        string workbookPath = ActiveWorkbookPath;
+        if (string.IsNullOrWhiteSpace(workbookPath) || string.IsNullOrWhiteSpace(SelectedSheet))
+            throw new InvalidOperationException("Select a workbook first.");
+
+        KeyValuePair<(string Sheet, int Row, int Column), string>[] inputs =
+            _pendingCellInputs.ToArray();
+        KeyValuePair<(string Sheet, int Row, int Column), WorkbookCellFormat>[] formats =
+            _pendingCellFormats.ToArray();
+        Dictionary<string, WorkbookTableData> layoutTables = _dirtyLayoutSheets
+            .Where(_sheetTableCache.ContainsKey)
+            .ToDictionary(name => name, name => _sheetTableCache[name], StringComparer.OrdinalIgnoreCase);
+        HashSet<string> freezeSheets = _dirtyFreezePaneSheets
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        return new WorkbookSaveBatch(
+            workbookPath,
+            inputs,
+            formats,
+            layoutTables,
+            freezeSheets,
+            inputs.Select(item => new WorkbookCellEdit(
+                item.Key.Sheet,
+                CellReference(item.Key.Row, item.Key.Column),
+                item.Value,
+                GetDocumentCell(item.Key.Sheet, item.Key.Row, item.Key.Column)?.CalculatedRawValue)).ToList(),
+            formats.Select(item => ToAbsoluteFormatEdit(
+                item.Key.Sheet,
+                CellReference(item.Key.Row, item.Key.Column),
+                item.Value)).ToList(),
+            layoutTables.Select(item => new WorkbookSheetLayoutEdit(
+                item.Key,
+                item.Value.ColumnWidths ?? [],
+                item.Value.RowHeights ?? [],
+                item.Value.FreezePane,
+                freezeSheets.Contains(item.Key))).ToList());
+    }
+
+    private void WriteWorkbookSaveBatch(WorkbookSaveBatch batch)
+        => _workbookReader.ApplyChanges(
+            batch.WorkbookPath,
+            batch.CellEdits,
+            batch.FormatEdits,
+            batch.LayoutEdits);
+
+    private void CompleteWorkbookSave(WorkbookSaveBatch batch)
+    {
+        foreach (KeyValuePair<(string Sheet, int Row, int Column), string> item in batch.Inputs)
+        {
+            if (_pendingCellInputs.TryGetValue(item.Key, out string? current) && current == item.Value)
+                _pendingCellInputs.Remove(item.Key);
+        }
+
+        foreach (KeyValuePair<(string Sheet, int Row, int Column), WorkbookCellFormat> item in batch.Formats)
+        {
+            if (_pendingCellFormats.TryGetValue(item.Key, out WorkbookCellFormat? current) && current == item.Value)
+                _pendingCellFormats.Remove(item.Key);
+        }
+
+        foreach ((string sheetName, WorkbookTableData savedTable) in batch.LayoutTables)
+        {
+            if (_sheetTableCache.TryGetValue(sheetName, out WorkbookTableData? current) &&
+                ReferenceEquals(current, savedTable))
+            {
+                _dirtyLayoutSheets.Remove(sheetName);
+                if (batch.FreezeSheets.Contains(sheetName))
+                    _dirtyFreezePaneSheets.Remove(sheetName);
+            }
+        }
+
+        IsWorkbookDirty = _pendingCellInputs.Count > 0 ||
+                          _pendingCellFormats.Count > 0 ||
+                          _dirtyLayoutSheets.Count > 0;
+        HasUnsavedSourceChanges = IsWorkbookDirty;
+        PublishBridgeContext();
+        RefreshWindowTitle();
+        StatusMessage = $"Saved workbook: {Path.GetFileName(batch.WorkbookPath)}";
+    }
+
+    private void OpenCalculationWorkbook(IReadOnlyList<WorkbookTableData> tables)
+    {
+        CloseInMemoryWorkbook();
+        try
+        {
+            var workbook = new XLWorkbook();
+            foreach (WorkbookTableData table in tables)
+            {
+                IXLWorksheet worksheet = workbook.AddWorksheet(table.Name);
+                for (int column = 0; column < table.Headers.Count; column++)
+                    SetCalculationCellValue(worksheet.Cell(1, column + 1), table.Headers[column]);
+                for (int row = 0; row < table.Rows.Count; row++)
+                {
+                    IReadOnlyList<string> values = table.Rows[row];
+                    for (int column = 0; column < values.Count; column++)
+                        SetCalculationCellValue(worksheet.Cell(row + 2, column + 1), values[column]);
+                }
+            }
+
+            foreach (WorkbookTableData table in tables)
+            {
+                if (table.Formulas == null || !workbook.TryGetWorksheet(table.Name, out IXLWorksheet? worksheet))
+                    continue;
+
+                for (int row = 0; row < table.Formulas.Count; row++)
+                {
+                    IReadOnlyList<string?> formulas = table.Formulas[row];
+                    for (int column = 0; column < formulas.Count; column++)
+                    {
+                        string? formula = formulas[column];
+                        if (string.IsNullOrWhiteSpace(formula))
+                            continue;
+                        try
+                        {
+                            worksheet.Cell(row + 1, column + 1).FormulaA1 = formula.TrimStart('=').Replace(';', ',');
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger.Warning($"Formula preview skipped {table.Name}!{ColumnName(column)}{row + 1}: {ex.Message}");
+                        }
+                    }
+                }
+            }
+
+            _calculationWorkbook = workbook;
+        }
+        catch (Exception ex)
+        {
+            _logger.Warning($"In-memory formula engine could not build the workbook model: {ex.Message}");
+        }
+    }
+
+    private static void SetCalculationCellValue(IXLCell cell, string? input)
+    {
+        string value = input ?? string.Empty;
+        if (value.Length == 0)
+            return;
+        if (double.TryParse(value, NumberStyles.Float | NumberStyles.AllowThousands,
+                CultureInfo.InvariantCulture, out double invariantNumber) ||
+            double.TryParse(value, NumberStyles.Float | NumberStyles.AllowThousands,
+                CultureInfo.CurrentCulture, out invariantNumber))
+        {
+            cell.Value = invariantNumber;
+        }
+        else if (bool.TryParse(value, out bool boolean))
+        {
+            cell.Value = boolean;
+        }
+        else
+        {
+            cell.Value = value;
+        }
+    }
+
+    public void CloseInMemoryWorkbook()
+    {
+        _calculationWorkbook?.Dispose();
+        _calculationWorkbook = null;
     }
 
     private int RefreshRecalculatedValuesInPlace()
@@ -2014,7 +2094,7 @@ public sealed partial class MainViewModel : ViewModelBase
             if (input.StartsWith("=", StringComparison.Ordinal) && input.Length > 1)
             {
                 calculationCell.FormulaA1 = input[1..].Replace(';', ',');
-                SpreadsheetCellViewModel? viewCell = GetDocumentCell(rowIndex, columnIndex);
+                SpreadsheetCellViewModel? viewCell = GetDocumentCell(sheetName, rowIndex, columnIndex);
                 viewCell?.SetCalculatedValue(
                     calculationCell.GetFormattedString(CultureInfo.CurrentCulture),
                     calculationCell.Value.ToString(CultureInfo.InvariantCulture));
@@ -2045,11 +2125,23 @@ public sealed partial class MainViewModel : ViewModelBase
     }
 
     private SpreadsheetCellViewModel? GetDocumentCell(int rowIndex, int columnIndex)
+        => GetDocumentCell(_activeTableData?.Name, rowIndex, columnIndex);
+
+    private SpreadsheetCellViewModel? GetDocumentCell(
+        string? sheetName,
+        int rowIndex,
+        int columnIndex)
     {
+        if (string.IsNullOrWhiteSpace(sheetName) ||
+            !_sheetGridCache.TryGetValue(sheetName, out SpreadsheetGridState? state))
+        {
+            return null;
+        }
+
         int documentRow = rowIndex + 1;
-        return documentRow >= 0 && documentRow < DocumentSpreadsheetRows.Count &&
-               columnIndex >= 0 && columnIndex < DocumentSpreadsheetRows[documentRow].Cells.Count
-            ? DocumentSpreadsheetRows[documentRow].Cells[columnIndex]
+        return documentRow >= 0 && documentRow < state.DocumentRows.Count &&
+               columnIndex >= 0 && columnIndex < state.DocumentRows[documentRow].Cells.Count
+            ? state.DocumentRows[documentRow].Cells[columnIndex]
             : null;
     }
 
@@ -2082,9 +2174,11 @@ public sealed partial class MainViewModel : ViewModelBase
             return;
 
         _activeColumnWidths = widths.ToList();
-        _dirtyLayoutSheets.Add(_activeTableData.Name);
-        CacheActiveTable();
+        string sheetName = _activeTableData.Name;
+        _dirtyLayoutSheets.Add(sheetName);
+        StoreCachedTable(_activeTableData with { ColumnWidths = _activeColumnWidths });
         IsWorkbookDirty = true;
+        HasUnsavedSourceChanges = true;
         StatusMessage = "Column widths changed";
     }
 
@@ -2093,10 +2187,12 @@ public sealed partial class MainViewModel : ViewModelBase
         if (cell == null || _activeTableData == null)
             return;
 
+        string sheetName = _activeTableData.Name;
         cell.ApplyFormat(edit);
-        _pendingCellFormats[(_activeTableData.Name, cell.RowIndex, cell.ColumnIndex)] = cell.Format;
-        CacheActiveTable();
+        _pendingCellFormats[(sheetName, cell.RowIndex, cell.ColumnIndex)] = cell.Format;
+        UpdateCachedCellFormat(sheetName, cell.RowIndex, cell.ColumnIndex, cell.Format);
         IsWorkbookDirty = true;
+        HasUnsavedSourceChanges = true;
         StatusMessage = $"Formatted {CellReference(cell.RowIndex, cell.ColumnIndex)}";
     }
 
@@ -2107,16 +2203,19 @@ public sealed partial class MainViewModel : ViewModelBase
         if (cell == null || _activeTableData == null)
             return;
 
+        string sheetName = _activeTableData.Name;
         cell.ReplaceFormat(format);
-        _pendingCellFormats[(_activeTableData.Name, cell.RowIndex, cell.ColumnIndex)] = format;
+        _pendingCellFormats[(sheetName, cell.RowIndex, cell.ColumnIndex)] = format;
+        UpdateCachedCellFormat(sheetName, cell.RowIndex, cell.ColumnIndex, format);
         if (_nativeBatchEditDepth > 0)
         {
             _nativeBatchChanged = true;
             IsWorkbookDirty = true;
+            HasUnsavedSourceChanges = true;
             return;
         }
-        CacheActiveTable();
         IsWorkbookDirty = true;
+        HasUnsavedSourceChanges = true;
         StatusMessage = $"Formatted {CellReference(cell.RowIndex, cell.ColumnIndex)}";
     }
 
@@ -2133,8 +2232,8 @@ public sealed partial class MainViewModel : ViewModelBase
             return;
 
         _nativeBatchChanged = false;
-        CacheActiveTable();
         IsWorkbookDirty = true;
+        HasUnsavedSourceChanges = true;
         StatusMessage = "Pasted spreadsheet range";
     }
 
@@ -2310,9 +2409,17 @@ public sealed partial class MainViewModel : ViewModelBase
     }
 
     private void RefreshWorkbookSheetList(bool preserveSelected)
+        => RefreshWorkbookSheetList(_workbookReader.GetSheetNames(ActiveWorkbookPath), preserveSelected);
+
+    private void RefreshWorkbookSheetList(
+        IEnumerable<string> sheetNames,
+        bool preserveSelected)
     {
         string? previous = preserveSelected ? SelectedSheet : null;
-        IReadOnlyList<string> names = _workbookReader.GetSheetNames(ActiveWorkbookPath);
+        IReadOnlyList<string> names = sheetNames
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
 
         SheetNames.Clear();
         foreach (string name in names)
@@ -2529,6 +2636,16 @@ public sealed partial class MainViewModel : ViewModelBase
         int Generation,
         string SheetName,
         SpreadsheetGridState State);
+
+    private sealed record WorkbookSaveBatch(
+        string WorkbookPath,
+        IReadOnlyList<KeyValuePair<(string Sheet, int Row, int Column), string>> Inputs,
+        IReadOnlyList<KeyValuePair<(string Sheet, int Row, int Column), WorkbookCellFormat>> Formats,
+        IReadOnlyDictionary<string, WorkbookTableData> LayoutTables,
+        IReadOnlySet<string> FreezeSheets,
+        IReadOnlyList<WorkbookCellEdit> CellEdits,
+        IReadOnlyList<WorkbookCellFormatEdit> FormatEdits,
+        IReadOnlyList<WorkbookSheetLayoutEdit> LayoutEdits);
 }
 
 public sealed record SheetRowViewModel(string FieldName, string PrimaryValue, string ExtraValues);

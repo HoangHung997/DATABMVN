@@ -284,7 +284,23 @@
 - [x] Ensure no data-loss on workbook close by prompting when session has unsaved changes and keeping `LastEdit` window title aligned to source file save time.
 - [x] Build/verify the release branch with the current Phase 32+33 logic and re-run direct Windows smoke workflow.
 
+## Phase 34 - Shared in-memory workbook session (redo after checkpoint)
+- [x] Remove the `%TEMP%` working-copy lifecycle. Read the selected source workbook once, keep all sheet/table/grid state in RAM, and release the session only when the workbook changes or the app closes.
+- [x] Make Main and Document share the same cell objects and update only the changed cell/formula/style/layout records in memory; sheet and tab switches must not read, write, recalculate or rebuild the workbook.
+- [x] Persist all pending cell, format, row/column and Freeze Pane deltas to the source workbook through one OpenXML write session on explicit `Save` / `Ctrl+S` / `Cmd+S` only.
+- [x] Keep every tab view alive for the application session and preserve Main selection/scroll/zoom plus Document sheet/cell/range/scroll/edit state across tab switches.
+- [x] Restore Excel keyboard behavior in the Document editor: `Enter` commits and exits edit mode; `Alt+Enter` inserts a real line break without exposing `_x000D_` / `_x000A_` text.
+- [x] Restore List Docx mouse dropdown selection, keyboard autocomplete and wheel selection; selecting an already-open Word file must activate its window.
+- [x] Prompt to save unsaved RAM changes when closing the app and keep `LastEdit` based only on the source file's actual successful save time.
+- [x] Add regression coverage for shared Main/Document identity, no source write on tab switch, delta save, Freeze/formula/style preservation, Enter/Alt+Enter and repeated-save stability.
+- [x] Run the full automated suite, direct Windows mouse workflow and timing/RAM checks with `Z:\1_TCT319\2026\22_CV Thach Bich\Excel_CV_ThachBich - Copy.dlda`.
+- [x] Publish and synchronize runnable one-file artifacts for Windows x64, macOS Intel and macOS Apple Silicon.
+
 ## Validation Log
+- 2026-08-20: Phase 34 redo starts from Git checkpoint `dfbb6af`; the rejected post-branch implementation is preserved as stash `backup-broken-post-branch-2026-08-20`. The `%TEMP%` workbook session was removed and Main/Document now share one RAM workbook model for the application session.
+- 2026-08-20: the OpenXML reader/writer now streams rows and ignores value-less XFD style cells when materializing the native grid while preserving those cells in the source package. The real Thach Bich workbook dropped from 650-940 MB to about 247-309 MB during normal use; two Main/Document round trips responded in 123-181 ms.
+- 2026-08-20: direct Windows mouse QA on a safe copy of `Z:\1_TCT319\2026\22_CV Thach Bich\Excel_CV_ThachBich - Copy.dlda` verified Enter commit/exit, Alt+Enter multiline input, immediate Main/Document RAM synchronization before save, List Docx mouse dropdown/autocomplete, Ctrl+S and the close-save prompt. Streaming Ctrl+S changed only the two dirty cells, peaked at 306 MB from a 271 MB baseline and remained responsive.
+- 2026-08-20: Phase 34 passed 138/138 Release .NET tests and both JavaScript bridge suites with zero build warnings/errors. One-file self-contained releases are in `dist/phase34-final/win` and `dist/phase34-final/mac`; SHA-256: Win `9FA65B3D4F0DF98B2AA8E5B97B93A2D4F515358858611F91A53561B26269A4EE`, macOS ARM64 `8CBFC26D14DDC5D54B8B6166DE230B64449FEC6F9B24ED1FEE2893BA121FD9A6`, macOS x64 `20277B67DFB422EEA4E48FA1C74C83DF653B955E69FEE11C4A208C05F669AB30`.
 - 2026-08-17: implemented Session Working Copy behavior for DLDA in `MainViewModel`, including `_workbookSessionRoot`, `_workbookSessionPath`, deferred source save, and `ActiveWorkbookPath` routing for all Document/Main read/write paths.
 - 2026-08-17: `dotnet build -c Release` completed successfully with 0 warnings and 0 errors after session changes.
 - 2026-08-17: added runtime session copy + deferred source save logic to `MainViewModel`; no `.dlda` source write occurs during tab switching, and `Ctrl/Cmd+S` writes back to source only.
