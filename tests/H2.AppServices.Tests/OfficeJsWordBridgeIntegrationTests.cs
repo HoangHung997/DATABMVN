@@ -73,6 +73,27 @@ public sealed class OfficeJsWordBridgeIntegrationTests
     }
 
     [Fact]
+    public void MigrateLegacyFieldNames_SendsUserMappingsToOfficeJs()
+    {
+        var bridge = new FakeOfficeBridge
+        {
+            NextResult = new BridgeWordCommandResult(2, 2, [])
+        };
+        var integration = new OfficeJsWordBridgeIntegration(new FakeWordIntegration(), bridge);
+        FieldNameMapping[] mappings =
+        [
+            new("TC_TenDuAn", "TenDuAn"),
+            new("Field Cu", "Field Moi")
+        ];
+
+        int changed = integration.MigrateLegacyFieldNames(@"C:\Data\template.docx", mappings);
+
+        Assert.Equal(2, changed);
+        Assert.Equal("migrateLegacyFields", bridge.LastCommand!.Type);
+        Assert.Equal(mappings, bridge.LastCommand.FieldNameMappings);
+    }
+
+    [Fact]
     public void ReadEditableFields_MapsEveryBridgeFieldOccurrence()
     {
         var bridge = new FakeOfficeBridge

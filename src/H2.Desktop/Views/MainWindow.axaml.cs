@@ -14,8 +14,10 @@ using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using H2.AppServices;
 using H2.Core;
 using H2.Desktop.Controls;
+using H2.Desktop.Services;
 using H2.Desktop.ViewModels;
 using H2.Documents;
 
@@ -92,6 +94,19 @@ public partial class MainWindow : Window
 
     private async void BrowseOutput_Click(object? sender, RoutedEventArgs e)
         => await BrowseOutputAsync();
+
+    private async void UpdateVerNew_Click(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel viewModel)
+            return;
+
+        var dialog = new FieldMappingDialog(
+            new FieldMappingStore(),
+            viewModel.BuildInitialFieldMappings());
+        FieldMappingDialogResult? result = await dialog.ShowDialog<FieldMappingDialogResult?>(this);
+        if (result != null)
+            viewModel.UpdateVerNew(result.Mappings);
+    }
 
     private void GoMain_Click(object? sender, RoutedEventArgs e)
     {

@@ -636,8 +636,45 @@ public sealed partial class MainViewModel : ViewModelBase
         }
     }
 
-    [RelayCommand]
-    private void UpdateVerNew()
+    public IReadOnlyList<FieldNameMapping> BuildInitialFieldMappings()
+    {
+        List<FieldNameMapping> mappings =
+        [
+            new("GOITHAU_TENDUAN", "TENDUAN"),
+            new("GOITHAU_DIADIEM", "DIADIEM")
+        ];
+        HashSet<string> oldFields = mappings
+            .Select(mapping => mapping.OldField)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(WordPath) &&
+                File.Exists(WordPath) &&
+                _platformServices.WordIntegration is IWordFieldReader reader &&
+                reader.CanReadDocument(WordPath))
+            {
+                foreach (MergeField field in reader.ReadFields(WordPath))
+                {
+                    string name = field.Name.Trim();
+                    if (name.StartsWith("TC_", StringComparison.OrdinalIgnoreCase) &&
+                        name.Length > 3 &&
+                        oldFields.Add(name))
+                    {
+                        mappings.Add(new FieldNameMapping(name, name.Substring(3)));
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.Warning($"Could not inspect Word fields for UpdateVerNew defaults: {ex.Message}");
+        }
+
+        return mappings;
+    }
+
+    public void UpdateVerNew(IReadOnlyList<FieldNameMapping> mappings)
     {
         try
         {
@@ -654,7 +691,7 @@ public sealed partial class MainViewModel : ViewModelBase
                 return;
             }
 
-            int changed = maintenance.MigrateLegacyFieldNames(WordPath);
+            int changed = maintenance.MigrateLegacyFieldNames(WordPath, mappings);
             StatusMessage = $"UpdateVerNew changed {changed} legacy field name(s).";
         }
         catch (Exception ex)

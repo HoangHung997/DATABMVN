@@ -1,0 +1,207 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:H2.Desktop.ViewModels"
+        x:Class="H2.Desktop.Views.FieldMappingDialog"
+        x:DataType="vm:FieldMappingDialogViewModel"
+        Icon="/Assets/H2_icon_clean.ico"
+        Title="UpdateVerNew - Ánh xạ Field"
+        Width="760"
+        Height="520"
+        MinWidth="620"
+        MinHeight="390"
+        WindowStartupLocation="CenterOwner">
+
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceInclude Source="avares://H2.Desktop/Assets/FluentRibbonIcons.axaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Window.Resources>
+
+    <Window.Styles>
+        <Style Selector="TextBlock">
+            <Setter Property="Foreground" Value="#0F172A" />
+            <Setter Property="FontSize" Value="13" />
+        </Style>
+        <Style Selector="TextBox">
+            <Setter Property="Foreground" Value="#0F172A" />
+            <Setter Property="Background" Value="#FFFFFF" />
+            <Setter Property="BorderBrush" Value="#94A3B8" />
+            <Setter Property="Padding" Value="7,3" />
+            <Setter Property="MinHeight" Value="28" />
+        </Style>
+        <Style Selector="Button">
+            <Setter Property="Foreground" Value="#0F172A" />
+            <Setter Property="Background" Value="#FFFFFF" />
+            <Setter Property="BorderBrush" Value="#CBD5E1" />
+            <Setter Property="Padding" Value="9,4" />
+            <Setter Property="MinHeight" Value="29" />
+        </Style>
+        <Style Selector="Button:pointerover">
+            <Setter Property="Background" Value="#E8F2EC" />
+            <Setter Property="BorderBrush" Value="#A9CDBB" />
+        </Style>
+        <Style Selector="Button.primary">
+            <Setter Property="Foreground" Value="#FFFFFF" />
+            <Setter Property="Background" Value="#217346" />
+            <Setter Property="BorderBrush" Value="#185C37" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector="Button.primary:pointerover">
+            <Setter Property="Background" Value="#185C37" />
+            <Setter Property="BorderBrush" Value="#14532D" />
+        </Style>
+        <Style Selector="Button.primary TextBlock">
+            <Setter Property="Foreground" Value="#FFFFFF" />
+        </Style>
+        <Style Selector="Button.primary PathIcon">
+            <Setter Property="Foreground" Value="#FFFFFF" />
+        </Style>
+        <Style Selector="PathIcon.mapping-icon">
+            <Setter Property="Width" Value="16" />
+            <Setter Property="Height" Value="16" />
+            <Setter Property="Foreground" Value="#334155" />
+        </Style>
+        <Style Selector="DataGrid">
+            <Setter Property="Foreground" Value="#0F172A" />
+            <Setter Property="Background" Value="#FFFFFF" />
+            <Setter Property="BorderBrush" Value="#CBD5E1" />
+            <Setter Property="HorizontalGridLinesBrush" Value="#D8DEE8" />
+            <Setter Property="VerticalGridLinesBrush" Value="#D8DEE8" />
+        </Style>
+        <Style Selector="DataGridColumnHeader">
+            <Setter Property="Foreground" Value="#0F172A" />
+            <Setter Property="Background" Value="#F1F5F9" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Padding" Value="9,5" />
+        </Style>
+        <Style Selector="DataGridRow">
+            <Setter Property="Foreground" Value="#0F172A" />
+            <Setter Property="Background" Value="#FFFFFF" />
+        </Style>
+        <Style Selector="DataGridCell">
+            <Setter Property="Foreground" Value="#0F172A" />
+            <Setter Property="Padding" Value="7,3" />
+        </Style>
+    </Window.Styles>
+
+    <Grid RowDefinitions="Auto,Auto,*,Auto" Background="#FFFFFF">
+        <Border Grid.Row="0"
+                Background="#F8FAFC"
+                BorderBrush="#D9DEE8"
+                BorderThickness="0,0,0,1"
+                Padding="14,10">
+            <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Spacing="2">
+                    <TextBlock Text="Ánh xạ Field UpdateVerNew"
+                               FontSize="16"
+                               FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding MappingCountText}"
+                               Foreground="#64748B"
+                               FontSize="12" />
+                </StackPanel>
+                <TextBlock Grid.Column="1"
+                           Text="JSON"
+                           Foreground="#217346"
+                           FontWeight="SemiBold"
+                           VerticalAlignment="Center" />
+            </Grid>
+        </Border>
+
+        <Border Grid.Row="1"
+                BorderBrush="#E2E8F0"
+                BorderThickness="0,0,0,1"
+                Padding="10,7">
+            <Grid ColumnDefinitions="Auto,Auto,12,Auto,Auto,*,Auto">
+                <Button Grid.Column="0" Click="AddRow_Click" ToolTip.Tip="Thêm dòng ánh xạ">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <PathIcon Classes="mapping-icon" Data="{StaticResource IconAdd}" />
+                        <TextBlock Text="Thêm" />
+                    </StackPanel>
+                </Button>
+                <Button Grid.Column="1" Margin="6,0,0,0" Click="RemoveRow_Click" ToolTip.Tip="Xóa dòng đang chọn">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <PathIcon Classes="mapping-icon" Data="{StaticResource IconDelete}" />
+                        <TextBlock Text="Xóa" />
+                    </StackPanel>
+                </Button>
+                <Button Grid.Column="3" Click="ImportJson_Click" ToolTip.Tip="Nhập danh sách từ JSON">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <PathIcon Classes="mapping-icon" Data="{StaticResource IconImport}" />
+                        <TextBlock Text="Import" />
+                    </StackPanel>
+                </Button>
+                <Button Grid.Column="4" Margin="6,0,0,0" Click="ExportJson_Click" ToolTip.Tip="Xuất danh sách ra JSON">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <PathIcon Classes="mapping-icon" Data="{StaticResource IconExport}" />
+                        <TextBlock Text="Export" />
+                    </StackPanel>
+                </Button>
+                <Button Grid.Column="6" Click="Save_Click" ToolTip.Tip="Lưu cấu hình ánh xạ">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <PathIcon Classes="mapping-icon" Data="{StaticResource IconSave}" />
+                        <TextBlock Text="Lưu" />
+                    </StackPanel>
+                </Button>
+            </Grid>
+        </Border>
+
+        <DataGrid x:Name="FieldMappingsGrid"
+                  Grid.Row="2"
+                  Margin="10"
+                  ItemsSource="{Binding Rows}"
+                  SelectedItem="{Binding SelectedRow, Mode=TwoWay}"
+                  AutoGenerateColumns="False"
+                  CanUserReorderColumns="False"
+                  CanUserResizeColumns="True"
+                  CanUserSortColumns="False"
+                  GridLinesVisibility="All"
+                  HeadersVisibility="Column"
+                  RowHeight="32"
+                  SelectionMode="Single">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="Field cũ"
+                                    Width="*"
+                                    Binding="{Binding OldField, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                <DataGridTextColumn Header="Field mới"
+                                    Width="*"
+                                    Binding="{Binding NewField, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <Border Grid.Row="3"
+                Background="#F8FAFC"
+                BorderBrush="#D9DEE8"
+                BorderThickness="0,1,0,0"
+                Padding="10,8">
+            <Grid ColumnDefinitions="*,Auto,Auto">
+                <StackPanel VerticalAlignment="Center" Spacing="1">
+                    <TextBlock Text="{Binding StatusMessage}"
+                               Foreground="#475569"
+                               TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding ConfigurationPath}"
+                               Foreground="#94A3B8"
+                               FontSize="10"
+                               TextTrimming="CharacterEllipsis"
+                               ToolTip.Tip="{Binding ConfigurationPath}" />
+                </StackPanel>
+                <Button Grid.Column="1"
+                        Margin="12,0,0,0"
+                        MinWidth="72"
+                        Content="Đóng"
+                        Click="Close_Click" />
+                <Button Grid.Column="2"
+                        Classes="primary"
+                        Margin="8,0,0,0"
+                        MinWidth="174"
+                        Click="RunUpdate_Click">
+                    <StackPanel Orientation="Horizontal" Spacing="7">
+                        <PathIcon Classes="mapping-icon" Data="{StaticResource IconPlay}" />
+                        <TextBlock Text="Cập nhật Word" />
+                    </StackPanel>
+                </Button>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

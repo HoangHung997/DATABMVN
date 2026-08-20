@@ -161,11 +161,11 @@ public sealed class CompositeWordFieldIntegration : IWordDocumentIntegration, IW
         colorizer.ApplyFieldColor(path, colorHex);
     }
 
-    public int MigrateLegacyFieldNames(string path)
+    public int MigrateLegacyFieldNames(string path, IReadOnlyList<FieldNameMapping> mappings)
     {
         IWordFieldMaintenance maintenance = _fieldMaintenance.FirstOrDefault(integration => integration.SupportsFieldMaintenance)
             ?? throw new NotSupportedException("No Word integration supports field maintenance.");
-        return maintenance.MigrateLegacyFieldNames(path);
+        return maintenance.MigrateLegacyFieldNames(path, mappings);
     }
 
     public void ToggleFieldCodes(string path)

@@ -42,5 +42,20 @@ assert.equal(hooks.applyMergeFormat(
   "rutgon0",
   ["primary", "Dong 1_x005F_x000A_Dong 2"]),
 "Dong 1\nDong 2");
+assert.equal(
+  hooks.migratedFieldCode(
+    ' MERGEFIELD TC_TenDuAn \\@ "UPPER" ',
+    [{ oldField: "TC_TenDuAn", newField: "TenDuAn" }]),
+  ' MERGEFIELD TenDuAn \\@ "UPPER" ');
+assert.equal(
+  hooks.migratedFieldCode(
+    " MERGEFIELD OLD ",
+    [{ oldField: "old", newField: "Field Moi" }]),
+  ' MERGEFIELD "Field Moi" ');
+assert.equal(
+  hooks.migratedFieldCode(
+    " MERGEFIELD UNLISTED ",
+    [{ oldField: "OLD", newField: "NEW" }]),
+  null);
 
 console.log("H2 Word format tests passed.");

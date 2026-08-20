@@ -798,23 +798,23 @@
     return { totalFields: results.length, updatedFields: results.length, results, message };
   }
 
-  function migratedFieldCode(code) {
+  function migratedFieldCode(code, mappings) {
     const parsed = parseMergeFieldCode(code);
     if (!parsed || !parsed.name) return null;
 
-    let name = parsed.name;
-    if (/^TC_/i.test(name)) {
-      name = name.slice(3);
-    } else if (/^GOITHAU_(TENDUAN|DIADIEM)$/i.test(name)) {
-      name = name.slice(8);
-    } else {
-      return null;
-    }
+    const mapping = (Array.isArray(mappings) ? mappings : []).find(item =>
+      item && typeof item.oldField === "string" &&
+      item.oldField.trim().toUpperCase() === parsed.name.trim().toUpperCase());
+    if (!mapping || typeof mapping.newField !== "string" || !mapping.newField.trim()) return null;
 
-    return String(code).replace(/(\bMERGEFIELD\s+)(?:"[^"]+"|[^\s\\]+)/i, `$1${name}`);
+    const name = mapping.newField.trim();
+    if (name === parsed.name) return null;
+    const encodedName = /\s/.test(name) ? `"${name.replace(/"/g, '""')}"` : name;
+
+    return String(code).replace(/(\bMERGEFIELD\s+)(?:"[^"]+"|[^\s\\]+)/i, `$1${encodedName}`);
   }
 
-  async function migrateFieldCollection(context, fields, results) {
+  async function migrateFieldCollection(context, fields, mappings, results) {
     try {
       fields.load("items/code");
       await context.sync();
@@ -823,7 +823,7 @@
     }
 
     for (const field of fields.items) {
-      const newCode = migratedFieldCode(field.code);
+      const newCode = migratedFieldCode(field.code, mappings);
       if (!newCode) continue;
       field.code = newCode;
       const parsed = parseMergeFieldCode(newCode);
@@ -832,21 +832,24 @@
     await context.sync();
   }
 
-  async function migrateLegacyFields() {
+  async function migrateLegacyFields(command) {
     if (!Office.context.requirements.isSetSupported("WordApi", "1.5")) {
       throw new Error("UpdateVerNew can WordApi 1.5 tro len.");
     }
 
     const results = [];
+    const mappings = command && Array.isArray(command.fieldNameMappings)
+      ? command.fieldNameMappings
+      : [];
     await Word.run(async context => {
-      await migrateFieldCollection(context, context.document.body.fields, results);
+      await migrateFieldCollection(context, context.document.body.fields, mappings, results);
       const sections = context.document.sections;
       sections.load("items");
       await context.sync();
       for (const section of sections.items) {
         for (const type of ["Primary", "FirstPage", "EvenPages"]) {
-          await migrateFieldCollection(context, section.getHeader(type).fields, results);
-          await migrateFieldCollection(context, section.getFooter(type).fields, results);
+          await migrateFieldCollection(context, section.getHeader(type).fields, mappings, results);
+          await migrateFieldCollection(context, section.getFooter(type).fields, mappings, results);
         }
       }
     });
@@ -1015,6 +1018,7 @@
       splitFormatItems,
       applyMergeFormat,
       normalizeWordText,
+      migratedFieldCode,
       FORMAT_VN_THOUSANDS,
       FORMAT_EN_THOUSANDS
     });

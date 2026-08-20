@@ -82,7 +82,8 @@ public sealed record BridgeWordCommand(
     int? FieldIndex = null,
     string? FieldName = null,
     string? FieldFormat = null,
-    int? SectionIndex = null);
+    int? SectionIndex = null,
+    IReadOnlyList<FieldNameMapping>? FieldNameMappings = null);
 
 public sealed record BridgeWordCommandResult(
     int TotalFields,
@@ -215,12 +216,13 @@ public sealed class OfficeJsWordBridgeIntegration : IWordDocumentIntegration, IW
             .GetResult();
     }
 
-    public int MigrateLegacyFieldNames(string path)
+    public int MigrateLegacyFieldNames(string path, IReadOnlyList<FieldNameMapping> mappings)
     {
         _linkedDocumentPath = Path.GetFullPath(path);
         BridgeWordCommandResult result = _bridge.SendWordCommandForResultAsync(new BridgeWordCommand(
                 "migrateLegacyFields",
-                SourcePath: _linkedDocumentPath))
+                SourcePath: _linkedDocumentPath,
+                FieldNameMappings: mappings))
             .GetAwaiter()
             .GetResult();
         return result.UpdatedFields;

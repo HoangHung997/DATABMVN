@@ -64,10 +64,12 @@ public interface IWordFieldMaintenance
 {
     bool SupportsFieldMaintenance { get; }
 
-    int MigrateLegacyFieldNames(string path);
+    int MigrateLegacyFieldNames(string path, IReadOnlyList<FieldNameMapping> mappings);
 
     void ToggleFieldCodes(string path);
 }
+
+public sealed record FieldNameMapping(string OldField, string NewField);
 
 public interface IWordFieldEditor
 {

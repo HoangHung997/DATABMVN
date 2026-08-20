@@ -616,7 +616,7 @@ public sealed class WindowsWordComIntegration : ILiveWordIntegration, IWordDocum
         }
     }
 
-    public int MigrateLegacyFieldNames(string path)
+    public int MigrateLegacyFieldNames(string path, IReadOnlyList<FieldNameMapping> mappings)
     {
         string fullPath = ResolveExistingDocumentPath(path);
         object? documentObject = null;
@@ -637,7 +637,7 @@ public sealed class WindowsWordComIntegration : ILiveWordIntegration, IWordDocum
             _linkedDocumentPath = fullPath;
             CacheLinkedWordApplication(openDocument.Word);
             document.Activate();
-            int changed = MigrateLegacyFieldsInDocument(document);
+            int changed = MigrateLegacyFieldsInDocument(document, mappings);
             if (changed > 0)
                 document.Save();
             return changed;
@@ -748,7 +748,9 @@ public sealed class WindowsWordComIntegration : ILiveWordIntegration, IWordDocum
         return red | (green << 8) | (blue << 16);
     }
 
-    private int MigrateLegacyFieldsInDocument(dynamic document)
+    private int MigrateLegacyFieldsInDocument(
+        dynamic document,
+        IReadOnlyList<FieldNameMapping> mappings)
     {
         int changed = 0;
         bool processedStoryRanges = false;
@@ -760,7 +762,7 @@ public sealed class WindowsWordComIntegration : ILiveWordIntegration, IWordDocum
                 dynamic? current = storyRange;
                 while (current != null)
                 {
-                    changed += MigrateLegacyFields(current.Fields);
+                    changed += MigrateLegacyFields(current.Fields, mappings);
                     current = current.NextStoryRange;
                 }
             }
@@ -771,42 +773,47 @@ public sealed class WindowsWordComIntegration : ILiveWordIntegration, IWordDocum
         }
 
         if (!processedStoryRanges)
-            changed += MigrateLegacyFields(document.Fields);
+            changed += MigrateLegacyFields(document.Fields, mappings);
         return changed;
     }
 
-    private static int MigrateLegacyFields(dynamic fields)
+    private static int MigrateLegacyFields(
+        dynamic fields,
+        IReadOnlyList<FieldNameMapping> mappings)
     {
+        Dictionary<string, string> replacements = mappings
+            .Where(mapping => !string.IsNullOrWhiteSpace(mapping.OldField) &&
+                              !string.IsNullOrWhiteSpace(mapping.NewField))
+            .GroupBy(mapping => mapping.OldField.Trim(), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(
+                group => group.Key,
+                group => group.First().NewField.Trim(),
+                StringComparer.OrdinalIgnoreCase);
         int changed = 0;
         foreach (dynamic field in fields)
         {
             string rawCode = Convert.ToString(field.Code.Text) ?? string.Empty;
             MergeFieldParseResult parsed = MergeFieldCodeParser.Parse(rawCode);
-            string? replacement = GetMigratedFieldName(parsed.Name);
-            if (!parsed.IsMergeField || string.IsNullOrWhiteSpace(replacement))
+            if (!parsed.IsMergeField ||
+                string.IsNullOrWhiteSpace(parsed.Name) ||
+                !replacements.TryGetValue(parsed.Name, out string? replacement) ||
+                parsed.Name.Equals(replacement, StringComparison.Ordinal))
                 continue;
 
             field.Code.Text = new Regex(
                     @"(\bMERGEFIELD\s+)(?:""[^""]+""|[^\s\\]+)",
                     RegexOptions.IgnoreCase)
-                .Replace(rawCode, match => match.Groups[1].Value + replacement, 1);
+                .Replace(rawCode, match => match.Groups[1].Value + QuoteFieldName(replacement), 1);
             changed++;
         }
 
         return changed;
     }
 
-    private static string? GetMigratedFieldName(string? fieldName)
-    {
-        if (string.IsNullOrWhiteSpace(fieldName))
-            return null;
-        if (fieldName.StartsWith("TC_", StringComparison.OrdinalIgnoreCase))
-            return fieldName.Substring(3);
-        if (fieldName.Equals("GOITHAU_TENDUAN", StringComparison.OrdinalIgnoreCase) ||
-            fieldName.Equals("GOITHAU_DIADIEM", StringComparison.OrdinalIgnoreCase))
-            return fieldName.Substring(8);
-        return null;
-    }
+    private static string QuoteFieldName(string fieldName)
+        => fieldName.Any(char.IsWhiteSpace)
+            ? $"\"{fieldName.Replace("\"", "\"\"")}\""
+            : fieldName;
 
     private IReadOnlyList<EditableWordField> ReadEditableDocumentObject(dynamic document)
     {

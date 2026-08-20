@@ -458,7 +458,7 @@
                                 <Button Grid.Column="3"
                                         Content="UpdateVerNew"
                                         MinWidth="108"
-                                        Command="{Binding UpdateVerNewCommand}" />
+                                        Click="UpdateVerNew_Click" />
                                 <Button Grid.Column="4"
                                         Content="Update"
                                         MinWidth="70"
