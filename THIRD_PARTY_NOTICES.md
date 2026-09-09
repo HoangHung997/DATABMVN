@@ -1,5 +1,15 @@
 # Third-Party Notices
 
+## NeraSpreadSheet
+
+The Document spreadsheet viewport, editing engine, formula engine and OpenXML
+import layer are sourced from the pinned `vendor/NeraSpreadSheet` Git submodule.
+
+Source: https://github.com/HoangHung997/NeraSpreadSheet
+
+The exact source revision is recorded by the parent repository's Git submodule
+entry.
+
 ## Microsoft Fluent UI System Icons
 
 Ribbon icons are derived from Microsoft Fluent UI System Icons version 1.1.337.

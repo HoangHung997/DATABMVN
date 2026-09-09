@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Text.RegularExpressions;
 using Avalonia;
 using Avalonia.Media;
 using ClosedXML.Excel;
@@ -16,6 +17,9 @@ using H2.AppServices;
 using H2.Core;
 using H2.Desktop.Services;
 using H2.Documents;
+using NeraSpreadSheet.Core;
+using NeraSpreadSheet.Editing;
+using NeraSpreadSheet.Foundation;
 
 namespace H2.Desktop.ViewModels;
 
@@ -23,6 +27,7 @@ public sealed partial class MainViewModel : ViewModelBase
 {
     private readonly OpenXmlWorkbookReader _workbookReader = new();
     private readonly LibreOfficeHeadlessCalculator _headlessCalculator = new();
+    private readonly NeraWorkbookSessionHost _neraSessionHost = new();
     private readonly PlatformServiceSet _platformServices;
     private readonly IAppLogger _logger;
     private readonly Dictionary<string, WorkbookTableData> _sheetTableCache =
@@ -33,6 +38,7 @@ public sealed partial class MainViewModel : ViewModelBase
     private readonly Dictionary<(string Sheet, int Row, int Column), string> _pendingCellInputs = new();
     private readonly Dictionary<(string Sheet, int Row, int Column), string> _pendingFormulaCachedValues = new();
     private readonly Dictionary<(string Sheet, int Row, int Column), WorkbookCellFormat> _pendingCellFormats = new();
+    private readonly Dictionary<(string Sheet, int Row, int Column), int> _neraStyleIds = new();
     private readonly HashSet<(string Sheet, int Row, int Column)> _calculationFormulaCells = new();
     private readonly HashSet<string> _dirtyLayoutSheets = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _dirtyFreezePaneSheets = new(StringComparer.OrdinalIgnoreCase);
@@ -49,9 +55,7 @@ public sealed partial class MainViewModel : ViewModelBase
     private XLWorkbook? _calculationWorkbook;
     private int _nativeBatchEditDepth;
     private bool _nativeBatchChanged;
-    private Task<PreparedSpreadsheetGrid?>? _documentGridWarmupTask;
-    private Task? _workbookGridPreloadTask;
-    private int _workbookGeneration;
+    private bool _restoringUnsupportedFormulaCache;
 
     public MainViewModel()
         : this(PlatformServiceFactory.CreateDefault())
@@ -62,11 +66,15 @@ public sealed partial class MainViewModel : ViewModelBase
     {
         _platformServices = platformServices;
         _logger = _platformServices.Logger;
+        _neraSessionHost.CellsChanged += NeraSession_CellsChanged;
+        _neraSessionHost.DimensionsChanged += NeraSession_DimensionsChanged;
+        _neraSessionHost.ViewChanged += NeraSession_ViewChanged;
+        _neraSessionHost.SessionChanged += (_, _) =>
+            DocumentSpreadsheetSessionChanged?.Invoke(this, EventArgs.Empty);
         string? calculator = LibreOfficeHeadlessCalculator.FindExecutable();
-        _useLibreOfficeKit = false;
         _spreadsheetEditorStatus = calculator == null
-            ? "Native Grid + OpenXML + built-in calculation"
-            : "Native Grid + OpenXML + built-in calculation + LibreOffice fallback";
+            ? "NeraSpreadSheet + OpenXML"
+            : "NeraSpreadSheet + OpenXML + LibreOffice calculation fallback";
         _selectedFieldColor = FieldColors[0];
         if (_platformServices.OfficeBridge != null)
         {
@@ -146,9 +154,6 @@ public sealed partial class MainViewModel : ViewModelBase
     private string _bridgeStatusMessage = "Office bridge is not running.";
 
     [ObservableProperty]
-    private bool _useLibreOfficeKit;
-
-    [ObservableProperty]
     private string _spreadsheetEditorStatus = string.Empty;
 
     public ObservableCollection<string> SheetNames { get; } = [];
@@ -186,13 +191,13 @@ public sealed partial class MainViewModel : ViewModelBase
 
     public ObservableCollection<WordSectionOption> WordSections { get; } = [];
 
+    public SpreadsheetSession? DocumentSpreadsheetSession => _neraSessionHost.Session;
+
     public bool IsMainTabSelected => SelectedTabIndex == 0;
 
     public bool IsDocumentTabSelected => SelectedTabIndex == 1;
 
     public bool IsFieldListTabSelected => SelectedTabIndex == 2;
-
-    public bool UseNativeSpreadsheetFallback => true;
 
     public IReadOnlyList<WordFieldColorOption> FieldColors { get; } =
     [
@@ -263,6 +268,8 @@ public sealed partial class MainViewModel : ViewModelBase
 
     public event EventHandler? SpreadsheetWorkbookPublished;
 
+    public event EventHandler? DocumentSpreadsheetSessionChanged;
+
     public void LoadStartupFiles(IEnumerable<string> paths)
     {
         string[] startupPaths = paths.Where(path => !string.IsNullOrWhiteSpace(path)).ToArray();
@@ -301,12 +308,10 @@ public sealed partial class MainViewModel : ViewModelBase
             CloseInMemoryWorkbook();
             _sheetTableCache.Clear();
             _sheetGridCache.Clear();
-            _documentGridWarmupTask = null;
-            _workbookGridPreloadTask = null;
-            _workbookGeneration++;
             _pendingCellInputs.Clear();
             _pendingFormulaCachedValues.Clear();
             _pendingCellFormats.Clear();
+            _neraStyleIds.Clear();
             _dirtyLayoutSheets.Clear();
             _dirtyFreezePaneSheets.Clear();
             _lastFreezePanes.Clear();
@@ -318,16 +323,15 @@ public sealed partial class MainViewModel : ViewModelBase
             WorkbookPath = fullPath;
             foreach (WorkbookTableData table in tables)
                 _sheetTableCache[table.Name] = table;
-            OpenCalculationWorkbook(tables);
+            if (!OpenDocumentSpreadsheetSession(workbookBytes))
+                OpenCalculationWorkbook(tables);
             AddRecent(fullPath);
 
             RefreshWorkbookSheetList(tables.Select(table => table.Name), preserveSelected: false);
-            _workbookGridPreloadTask = Task.CompletedTask;
             if (_activeTableData != null)
                 PublishWorkbookToBridge(_activeTableData);
             RefreshWordDocuments(Path.GetDirectoryName(fullPath));
             PublishBridgeContext();
-            QueueDocumentGridWarmup();
             StatusMessage = SheetNames.Count == 0
                 ? "Workbook has no sheets."
                 : $"Loaded workbook: {Path.GetFileName(path)}";
@@ -514,15 +518,15 @@ public sealed partial class MainViewModel : ViewModelBase
         if (string.IsNullOrWhiteSpace(ActiveWorkbookPath) || !File.Exists(ActiveWorkbookPath))
             return null;
 
-        SpreadsheetEditorStatus = "Native Grid + OpenXML - calculating formulas...";
+        SpreadsheetEditorStatus = "NeraSpreadSheet + OpenXML - calculating formulas...";
         WorkbookRecalculationResult result = await _headlessCalculator.RecalculateAsync(ActiveWorkbookPath);
         if (result.Success)
         {
-            OpenCalculationWorkbook(ActiveWorkbookPath);
             int changedCells = RefreshRecalculatedValuesInPlace();
+            OpenDocumentSpreadsheetSession(File.ReadAllBytes(ActiveWorkbookPath));
             SpreadsheetEditorStatus = result.Message.Contains("built-in", StringComparison.OrdinalIgnoreCase)
-                ? "Native Grid + OpenXML + built-in calculation"
-                : "Native Grid + OpenXML + LibreOffice fallback";
+                ? "NeraSpreadSheet + OpenXML"
+                : "NeraSpreadSheet + OpenXML + LibreOffice calculation fallback";
             StatusMessage = changedCells > 0
                 ? $"{result.Message} Updated {changedCells} changed cell(s)."
                 : result.Message;
@@ -532,8 +536,8 @@ public sealed partial class MainViewModel : ViewModelBase
         else
         {
             SpreadsheetEditorStatus = result.RuntimeAvailable
-                ? "Native Grid + OpenXML - calculation failed"
-                : "Native Grid + OpenXML - external formula calculation";
+                ? "NeraSpreadSheet + OpenXML - calculation failed"
+                : "NeraSpreadSheet + OpenXML - external formula calculation";
             StatusMessage = result.Message;
         }
 
@@ -754,9 +758,6 @@ public sealed partial class MainViewModel : ViewModelBase
         LoadWordDocument(value.FullPath);
     }
 
-    partial void OnUseLibreOfficeKitChanged(bool value)
-        => OnPropertyChanged(nameof(UseNativeSpreadsheetFallback));
-
     partial void OnSelectedWordSectionChanged(WordSectionOption? value)
     {
         if (!_loadingWordSections && value != null)
@@ -823,19 +824,14 @@ public sealed partial class MainViewModel : ViewModelBase
         LoadWordDocument(document.FullPath);
     }
 
-    public void SetLibreOfficeKitSessionReady(string sheetName)
-    {
-        UseLibreOfficeKit = false;
-        SpreadsheetEditorStatus = $"Native Grid + OpenXML - {PreferredDocumentSheet ?? sheetName}";
-    }
-
     public void SetDocumentEditorActiveSheet(string? sheetName)
     {
         RememberDocumentSheet(sheetName);
         string? active = PreferredDocumentSheet;
+        _neraSessionHost.ActivateWorksheet(active);
         SpreadsheetEditorStatus = string.IsNullOrWhiteSpace(active)
-            ? "Native Grid + OpenXML"
-            : $"Native Grid + OpenXML - {active}";
+            ? "NeraSpreadSheet + OpenXML"
+            : $"NeraSpreadSheet + OpenXML - {active}";
     }
 
     public string? AddDocumentWorksheet()
@@ -853,17 +849,13 @@ public sealed partial class MainViewModel : ViewModelBase
         try
         {
             string created = _workbookReader.AddWorksheet(ActiveWorkbookPath);
-            _workbookGeneration++;
-            _documentGridWarmupTask = null;
-            OpenCalculationWorkbook(ActiveWorkbookPath);
+            OpenDocumentSpreadsheetSession(File.ReadAllBytes(ActiveWorkbookPath));
             RefreshWorkbookSheetList(preserveSelected: true);
-            _workbookGridPreloadTask = null;
-            QueueWorkbookGridPreload();
             _documentSheetName = created;
             SelectedSheet = created;
             UpdateDocumentSheetButtonSelection();
             OnPropertyChanged(nameof(PreferredDocumentSheet));
-            SpreadsheetEditorStatus = $"Native Grid + OpenXML - {created}";
+            SpreadsheetEditorStatus = $"NeraSpreadSheet + OpenXML - {created}";
             RefreshWindowTitle();
             StatusMessage = $"Added worksheet: {created}";
             return created;
@@ -887,29 +879,19 @@ public sealed partial class MainViewModel : ViewModelBase
             SpreadsheetRecentColors.RemoveAt(SpreadsheetRecentColors.Count - 1);
     }
 
-    public void UseNativeSpreadsheetEditor(string reason)
-    {
-        UseLibreOfficeKit = false;
-        SpreadsheetEditorStatus = $"Native Grid + OpenXML - {reason}";
-        StatusMessage = SpreadsheetEditorStatus;
-    }
-
     public void RefreshWorkbookAfterExternalEdit()
     {
         if (string.IsNullOrWhiteSpace(ActiveWorkbookPath) || !File.Exists(ActiveWorkbookPath))
             return;
 
-        _sheetTableCache.Clear();
-        _sheetGridCache.Clear();
-        _documentGridWarmupTask = null;
-        _workbookGridPreloadTask = null;
-        _workbookGeneration++;
-        RefreshWorkbookSheetList(preserveSelected: true);
-        if (!string.IsNullOrWhiteSpace(SelectedSheet))
-            LoadSheet(SelectedSheet);
-        QueueWorkbookGridPreload();
-        RefreshWindowTitle();
-        PublishBridgeContext();
+        string workbookPath = ActiveWorkbookPath;
+        string? selectedSheet = SelectedSheet;
+        LoadWorkbook(workbookPath);
+        if (!string.IsNullOrWhiteSpace(selectedSheet) &&
+            SheetNames.Contains(selectedSheet, StringComparer.OrdinalIgnoreCase))
+        {
+            SelectSheet(selectedSheet);
+        }
     }
 
     public void EnterDocumentTab()
@@ -919,70 +901,11 @@ public sealed partial class MainViewModel : ViewModelBase
 
         _mainSheetBeforeDocument ??= SelectedSheet;
         string target = ResolveDocumentSheetName() ?? SheetNames[0];
-
-        if (!string.Equals(SelectedSheet, target, StringComparison.OrdinalIgnoreCase))
-            SelectedSheet = target;
+        RememberDocumentSheet(target);
+        _neraSessionHost.ActivateWorksheet(target);
     }
 
-    public async Task PrepareDocumentTabAsync()
-    {
-        string? target = ResolveDocumentSheetName();
-        if (string.IsNullOrWhiteSpace(target) || _sheetGridCache.ContainsKey(target))
-            return;
-
-        SpreadsheetEditorStatus = $"Native Grid + OpenXML - preparing {target}...";
-        PreparedSpreadsheetGrid? prepared = null;
-        Task<PreparedSpreadsheetGrid?>? warmup = _documentGridWarmupTask;
-        if (warmup != null)
-            prepared = await warmup.ConfigureAwait(true);
-
-        if (prepared == null ||
-            prepared.Generation != _workbookGeneration ||
-            !prepared.SheetName.Equals(target, StringComparison.OrdinalIgnoreCase))
-        {
-            if (!_sheetTableCache.TryGetValue(target, out WorkbookTableData? table))
-            {
-                SpreadsheetEditorStatus = $"Native Grid + OpenXML - sheet {target} is not in the RAM session";
-                return;
-            }
-
-            int generation = _workbookGeneration;
-            prepared = await Task.Run(() => new PreparedSpreadsheetGrid(
-                    generation,
-                    target,
-                    CreateSpreadsheetGridState(table)))
-                .ConfigureAwait(true);
-        }
-
-        if (prepared.Generation == _workbookGeneration)
-            _sheetGridCache[prepared.SheetName] = prepared.State;
-    }
-
-    private void QueueDocumentGridWarmup()
-    {
-        string? target = ResolveDocumentSheetName();
-        if (string.IsNullOrWhiteSpace(target) ||
-            _sheetGridCache.ContainsKey(target) ||
-            !_sheetTableCache.TryGetValue(target, out WorkbookTableData? table))
-        {
-            return;
-        }
-
-        int generation = _workbookGeneration;
-        _documentGridWarmupTask = Task.Run<PreparedSpreadsheetGrid?>(() =>
-            new PreparedSpreadsheetGrid(
-                generation,
-                target,
-                CreateSpreadsheetGridState(table)));
-    }
-
-    private void QueueWorkbookGridPreload()
-    {
-        // WorkbookTableData for every sheet is already resident in RAM. Creating a
-        // cell view-model for every auxiliary sheet at startup is expensive, so grid
-        // states are materialized only for sheets that Main or Document displays.
-        _workbookGridPreloadTask = Task.CompletedTask;
-    }
+    public Task PrepareDocumentTabAsync() => Task.CompletedTask;
 
     public string? PreferredDocumentSheet => SheetNames.FirstOrDefault(name =>
                                                 name.Equals(_documentSheetName, StringComparison.OrdinalIgnoreCase))
@@ -1470,6 +1393,15 @@ public sealed partial class MainViewModel : ViewModelBase
                 ? $"Column {columnIndex + 1}"
                 : header;
         }
+        if (_neraSessionHost.SetInput(
+                sheetName,
+                new CellAddress(rowIndex + 1, columnIndex),
+                input))
+        {
+            IsWorkbookDirty = true;
+            HasUnsavedSourceChanges = true;
+            return;
+        }
         UpdateCalculationValue(sheetName, rowIndex, columnIndex, input);
         UpdateCachedCellInput(sheetName, rowIndex, columnIndex);
         if (_nativeBatchEditDepth > 0)
@@ -1820,9 +1752,386 @@ public sealed partial class MainViewModel : ViewModelBase
         return true;
     }
 
+    public bool ActivateDocumentWorksheet(string? sheetName)
+        => _neraSessionHost.ActivateWorksheet(sheetName);
+
+    public void SetDocumentRowFilter(string? filterText)
+    {
+        try
+        {
+            _neraSessionHost.SetColumnBFilter(filterText);
+        }
+        catch (Exception ex)
+        {
+            _logger.Warning($"Could not filter the Document sheet: {ex.Message}");
+            StatusMessage = $"Filter error: {ex.Message}";
+        }
+    }
+
+    public SpreadsheetCellViewModel? GetDocumentCellViewModel(
+        string? sheetName,
+        int spreadsheetRow,
+        int columnIndex)
+        => GetDocumentCell(sheetName, spreadsheetRow - 1, columnIndex);
+
+    private void NeraSession_CellsChanged(object? sender, NeraCellRangeChanged e)
+    {
+        if (_restoringUnsupportedFormulaCache)
+            return;
+
+        long cellCount = (long)e.Range.RowCount * e.Range.ColumnCount;
+        IEnumerable<CellAddress> addresses = cellCount <= 200_000
+            ? EnumerateAddresses(e.Range)
+            : e.Worksheet.EnumerateUsedCells()
+                .Where(pair => e.Range.Contains(pair.Key))
+                .Select(pair => pair.Key);
+
+        int changed = 0;
+        foreach (CellAddress address in addresses.Distinct())
+        {
+            if (ApplyNeraCellChange(e.Worksheet, address))
+                changed++;
+        }
+
+        if (changed == 0)
+            return;
+
+        IsWorkbookDirty = true;
+        HasUnsavedSourceChanges = true;
+        StatusMessage = changed == 1
+            ? $"Edited {e.Worksheet.Name}!{e.Range.TopLeft.ToA1()}"
+            : $"Updated {changed} spreadsheet cells";
+    }
+
+    private bool ApplyNeraCellChange(Worksheet worksheet, CellAddress address)
+    {
+        string sheetName = worksheet.Name;
+        if (!_sheetTableCache.TryGetValue(sheetName, out WorkbookTableData? table))
+            return false;
+
+        int rowIndex = address.RowIndex - 1;
+        int columnIndex = address.ColumnIndex;
+        if (ReferenceEquals(worksheet, _neraSessionHost.Session?.ActiveWorksheet) &&
+            string.Equals(SelectedSheet, sheetName, StringComparison.OrdinalIgnoreCase))
+        {
+            EnsureNativeGridSize(address.RowIndex + 1, columnIndex + 1);
+            table = _sheetTableCache[sheetName];
+        }
+
+        CellData neraCell = worksheet.GetCell(address);
+        string nextValue = neraCell.Value.ToString();
+        string? nextFormula = NormalizeFormula(neraCell.Formula);
+        string previousValue = GetCachedCellValue(sheetName, rowIndex, columnIndex);
+        string? previousFormula = NormalizeFormula(GetCachedFormula(sheetName, rowIndex, columnIndex));
+        if (neraCell.Value.Kind == CellValueKind.Error &&
+            string.Equals(nextValue, "#NAME?", StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrEmpty(previousValue) &&
+            string.Equals(previousFormula, nextFormula, StringComparison.Ordinal))
+        {
+            _restoringUnsupportedFormulaCache = true;
+            try
+            {
+                worksheet.SetCell(
+                    address,
+                    new CellData(
+                        ParseNeraCachedValue(previousValue),
+                        neraCell.Formula,
+                        neraCell.StyleId));
+            }
+            finally
+            {
+                _restoringUnsupportedFormulaCache = false;
+            }
+            return false;
+        }
+        string localizedValue = LocalizeFormulaTextResult(neraCell, nextFormula, nextValue);
+        if (!string.Equals(localizedValue, nextValue, StringComparison.Ordinal))
+        {
+            _restoringUnsupportedFormulaCache = true;
+            try
+            {
+                neraCell = new CellData(
+                    CellValue.FromText(localizedValue),
+                    neraCell.Formula,
+                    neraCell.StyleId);
+                worksheet.SetCell(address, neraCell);
+                nextValue = localizedValue;
+            }
+            finally
+            {
+                _restoringUnsupportedFormulaCache = false;
+            }
+        }
+        WorkbookCellFormat previousFormat = GetCachedCellFormat(table, rowIndex, columnIndex);
+        CellStyle neraStyle = worksheet.GetEffectiveStyle(address, _neraSessionHost.Session!.Workbook.Styles);
+        WorkbookCellFormat nextFormat = ToWorkbookCellFormat(neraStyle, previousFormat.StyleIndex);
+
+        bool valueChanged = !string.Equals(previousValue, nextValue, StringComparison.Ordinal);
+        bool formulaChanged = !string.Equals(previousFormula, nextFormula, StringComparison.Ordinal);
+        var styleKey = (sheetName, rowIndex, columnIndex);
+        int previousNeraStyleId = _neraStyleIds.GetValueOrDefault(styleKey, CellStyleCatalog.DefaultStyleId);
+        bool formatChanged = previousNeraStyleId != neraCell.StyleId;
+        _neraStyleIds[styleKey] = neraCell.StyleId;
+        if (!valueChanged && !formulaChanged && !formatChanged)
+            return false;
+
+        SpreadsheetCellViewModel? projected = GetDocumentCell(sheetName, rowIndex, columnIndex);
+        if (valueChanged || formulaChanged)
+        {
+            projected?.ApplySavedValue(nextValue, nextFormula);
+            if (nextFormula is not null)
+                projected?.SetCalculatedValue(nextValue, nextValue);
+
+            if (formulaChanged || nextFormula is null)
+            {
+                _pendingCellInputs[(sheetName, rowIndex, columnIndex)] =
+                    nextFormula is null ? nextValue : $"={nextFormula}";
+            }
+            if (nextFormula is not null && valueChanged)
+                _pendingFormulaCachedValues[(sheetName, rowIndex, columnIndex)] = nextValue;
+        }
+
+        if (formatChanged)
+        {
+            projected?.ReplaceFormat(nextFormat);
+            _pendingCellFormats[(sheetName, rowIndex, columnIndex)] = nextFormat;
+        }
+
+        StoreCachedTable(ApplyNeraCellToTable(
+            table,
+            rowIndex,
+            columnIndex,
+            nextValue,
+            nextFormula,
+            nextFormat));
+        return true;
+    }
+
+    private void NeraSession_DimensionsChanged(object? sender, NeraDimensionChanged e)
+    {
+        if (!_sheetTableCache.TryGetValue(e.Worksheet.Name, out WorkbookTableData? table))
+            return;
+
+        DimensionChangedEventArgs change = e.Change;
+        if (change.Axis == WorksheetAxis.Row)
+        {
+            List<double?> heights = table.RowHeights?.ToList() ?? [];
+            for (int offset = 0; offset < change.Count; offset++)
+            {
+                int spreadsheetRow = change.Index + offset;
+                EnsureListSize<double?>(heights, spreadsheetRow + 1, null);
+                double height = e.Worksheet.Dimensions.GetUnhiddenRowHeight(spreadsheetRow);
+                heights[spreadsheetRow] = height;
+                if (_sheetGridCache.TryGetValue(e.Worksheet.Name, out SpreadsheetGridState? state) &&
+                    spreadsheetRow < state.DocumentRows.Count)
+                {
+                    state.DocumentRows[spreadsheetRow].ApplyHeight(height);
+                }
+            }
+            table = table with { RowHeights = heights };
+        }
+        else
+        {
+            List<double?> widths = table.ColumnWidths?.ToList() ?? [];
+            for (int offset = 0; offset < change.Count; offset++)
+            {
+                int column = change.Index + offset;
+                EnsureListSize<double?>(widths, column + 1, null);
+                widths[column] = e.Worksheet.Dimensions.GetUnhiddenColumnWidth(column);
+            }
+            table = table with { ColumnWidths = widths };
+            if (string.Equals(_activeTableData?.Name, e.Worksheet.Name, StringComparison.OrdinalIgnoreCase))
+                _activeColumnWidths = widths;
+        }
+
+        StoreCachedTable(table);
+        _dirtyLayoutSheets.Add(e.Worksheet.Name);
+        IsWorkbookDirty = true;
+        HasUnsavedSourceChanges = true;
+    }
+
+    private void NeraSession_ViewChanged(object? sender, SpreadsheetViewChangedEventArgs e)
+    {
+        if (!_sheetTableCache.TryGetValue(e.Worksheet.Name, out WorkbookTableData? table))
+            return;
+
+        WorkbookFreezePane? pane = e.FrozenRows == 0 && e.FrozenColumns == 0
+            ? null
+            : new WorkbookFreezePane(
+                e.FrozenRows,
+                e.FrozenColumns,
+                $"{ColumnName(e.FrozenColumns)}{e.FrozenRows + 1}");
+        if (table.FreezePane == pane)
+            return;
+
+        StoreCachedTable(table with { FreezePane = pane });
+        _dirtyLayoutSheets.Add(e.Worksheet.Name);
+        _dirtyFreezePaneSheets.Add(e.Worksheet.Name);
+        if (string.Equals(SelectedSheet, e.Worksheet.Name, StringComparison.OrdinalIgnoreCase))
+            IsFreezePaneActive = pane is { IsFrozen: true };
+        IsWorkbookDirty = true;
+        HasUnsavedSourceChanges = true;
+    }
+
+    private static IEnumerable<CellAddress> EnumerateAddresses(CellRange range)
+    {
+        for (int row = range.Top; row <= range.Bottom; row++)
+        {
+            for (int column = range.Left; column <= range.Right; column++)
+                yield return new CellAddress(row, column);
+        }
+    }
+
+    private static string? NormalizeFormula(string? formula)
+        => string.IsNullOrWhiteSpace(formula) ? null : formula.Trim().TrimStart('=');
+
+    private static WorkbookCellFormat GetCachedCellFormat(
+        WorkbookTableData table,
+        int rowIndex,
+        int columnIndex)
+    {
+        int formatRow = rowIndex + 1;
+        return table.CellFormats is not null &&
+               formatRow >= 0 && formatRow < table.CellFormats.Count &&
+               columnIndex >= 0 && columnIndex < table.CellFormats[formatRow].Count
+            ? table.CellFormats[formatRow][columnIndex] ?? new WorkbookCellFormat(0)
+            : new WorkbookCellFormat(0);
+    }
+
+    private static WorkbookTableData ApplyNeraCellToTable(
+        WorkbookTableData table,
+        int rowIndex,
+        int columnIndex,
+        string value,
+        string? formula,
+        WorkbookCellFormat format)
+    {
+        IReadOnlyList<string> headers = table.Headers;
+        IReadOnlyList<IReadOnlyList<string>> rows = table.Rows;
+        if (rowIndex < 0)
+        {
+            List<string> changedHeaders = headers.ToList();
+            EnsureListSize(changedHeaders, columnIndex + 1, string.Empty);
+            changedHeaders[columnIndex] = value;
+            headers = changedHeaders;
+        }
+        else
+        {
+            List<IReadOnlyList<string>> changedRows = rows.ToList();
+            EnsureListSize<IReadOnlyList<string>>(changedRows, rowIndex + 1, []);
+            List<string> changedRow = changedRows[rowIndex].ToList();
+            EnsureListSize(changedRow, columnIndex + 1, string.Empty);
+            changedRow[columnIndex] = value;
+            changedRows[rowIndex] = changedRow;
+            rows = changedRows;
+        }
+
+        int storageRow = rowIndex + 1;
+        List<IReadOnlyList<string?>> formulas = table.Formulas?.ToList() ?? [];
+        EnsureListSize<IReadOnlyList<string?>>(formulas, storageRow + 1, []);
+        List<string?> formulaRow = formulas[storageRow].ToList();
+        EnsureListSize<string?>(formulaRow, columnIndex + 1, null);
+        formulaRow[columnIndex] = formula;
+        formulas[storageRow] = formulaRow;
+
+        List<IReadOnlyList<WorkbookCellFormat?>> formats = table.CellFormats?.ToList() ?? [];
+        EnsureListSize<IReadOnlyList<WorkbookCellFormat?>>(formats, storageRow + 1, []);
+        List<WorkbookCellFormat?> formatRow = formats[storageRow].ToList();
+        EnsureListSize<WorkbookCellFormat?>(formatRow, columnIndex + 1, null);
+        formatRow[columnIndex] = format;
+        formats[storageRow] = formatRow;
+
+        return table with
+        {
+            Headers = headers,
+            Rows = rows,
+            Formulas = formulas,
+            CellFormats = formats
+        };
+    }
+
+    private static WorkbookCellFormat ToWorkbookCellFormat(CellStyle style, uint sourceStyleIndex)
+        => new(
+            sourceStyleIndex,
+            style.Font.Family,
+            style.Font.Size,
+            ToHex(style.Font.Color),
+            style.Font.Weight >= 600,
+            style.Font.Italic,
+            style.Font.Underline || style.Font.DoubleUnderline,
+            style.Font.StrikeThrough,
+            style.Fill.IsVisible ? ToHex(style.Fill.Color) : null,
+            style.NumberFormat.FormatCode,
+            style.Alignment.Horizontal.ToString().ToLowerInvariant(),
+            style.Alignment.Vertical.ToString().ToLowerInvariant(),
+            style.Alignment.WrapText);
+
+    private static string ToHex(ColorRgba color)
+        => $"#{color.Red:X2}{color.Green:X2}{color.Blue:X2}";
+
+    private static CellValue ParseNeraCachedValue(string value)
+    {
+        if (bool.TryParse(value, out bool boolean))
+            return CellValue.FromBoolean(boolean);
+        if (double.TryParse(
+                value,
+                NumberStyles.Float | NumberStyles.AllowThousands,
+                CultureInfo.InvariantCulture,
+                out double number) && double.IsFinite(number))
+        {
+            return CellValue.FromNumber(number);
+        }
+        return CellValue.FromText(value);
+    }
+
+    private static string LocalizeFormulaTextResult(
+        CellData cell,
+        string? formula,
+        string value)
+    {
+        if (cell.Value.Kind != CellValueKind.Text ||
+            string.IsNullOrWhiteSpace(formula) ||
+            !formula.Contains('&'))
+        {
+            return value;
+        }
+
+        return Regex.Replace(
+            value,
+            @"(?<![\p{L}\d])(-?\d+)\.(\d+)(?![\p{L}\d])",
+            "$1,$2",
+            RegexOptions.CultureInvariant);
+    }
+
+    private bool OpenDocumentSpreadsheetSession(byte[] workbookBytes)
+    {
+        try
+        {
+            CloseCalculationWorkbook();
+            SpreadsheetSession session = _neraSessionHost.Load(workbookBytes);
+            _neraStyleIds.Clear();
+            foreach (Worksheet worksheet in session.Workbook.Worksheets)
+            {
+                foreach ((CellAddress address, CellData cell) in worksheet.EnumerateUsedCells())
+                {
+                    _neraStyleIds[(worksheet.Name, address.RowIndex - 1, address.ColumnIndex)] = cell.StyleId;
+                }
+            }
+            SpreadsheetEditorStatus = "NeraSpreadSheet + OpenXML";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _neraSessionHost.Clear();
+            _logger.Warning($"Nera spreadsheet session could not open the workbook: {ex.Message}");
+            SpreadsheetEditorStatus = "NeraSpreadSheet unavailable; using calculation fallback";
+            return false;
+        }
+    }
+
     private void OpenCalculationWorkbook(string path)
     {
-        CloseInMemoryWorkbook();
+        CloseCalculationWorkbook();
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
             return;
 
@@ -1884,7 +2193,7 @@ public sealed partial class MainViewModel : ViewModelBase
             item.Key.Sheet,
             CellReference(item.Key.Row, item.Key.Column),
             item.Value,
-            GetDocumentCell(item.Key.Sheet, item.Key.Row, item.Key.Column)?.CalculatedRawValue)).ToList();
+            GetCachedCellValue(item.Key.Sheet, item.Key.Row, item.Key.Column))).ToList();
         HashSet<(string Sheet, int Row, int Column)> inputKeys = inputs
             .Select(item => item.Key)
             .ToHashSet();
@@ -1971,7 +2280,7 @@ public sealed partial class MainViewModel : ViewModelBase
 
     private void OpenCalculationWorkbook(IReadOnlyList<WorkbookTableData> tables)
     {
-        CloseInMemoryWorkbook();
+        CloseCalculationWorkbook();
         try
         {
             var workbook = new XLWorkbook();
@@ -2042,6 +2351,13 @@ public sealed partial class MainViewModel : ViewModelBase
     }
 
     public void CloseInMemoryWorkbook()
+    {
+        _neraSessionHost.Clear();
+        _neraStyleIds.Clear();
+        CloseCalculationWorkbook();
+    }
+
+    private void CloseCalculationWorkbook()
     {
         _calculationWorkbook?.Dispose();
         _calculationWorkbook = null;
@@ -2563,10 +2879,6 @@ public sealed partial class MainViewModel : ViewModelBase
                 _sheetTableCache[table.Name] = table;
                 _sheetGridCache.Remove(table.Name);
             }
-            _workbookGeneration++;
-            _documentGridWarmupTask = null;
-            QueueDocumentGridWarmup();
-
             IsWorkbookDirty = false;
             StatusMessage = $"Saved workbook from web spreadsheet: {Path.GetFileName(workbookPath)}";
         }
@@ -2867,11 +3179,6 @@ public sealed partial class MainViewModel : ViewModelBase
         ObservableCollection<SpreadsheetRowViewModel> DataRows,
         ObservableCollection<SpreadsheetRowViewModel> DocumentRows);
 
-    private sealed record PreparedSpreadsheetGrid(
-        int Generation,
-        string SheetName,
-        SpreadsheetGridState State);
-
     private sealed record WorkbookSaveBatch(
         string WorkbookPath,
         IReadOnlyList<KeyValuePair<(string Sheet, int Row, int Column), string>> Inputs,
@@ -2939,6 +3246,7 @@ public sealed partial class SpreadsheetRowViewModel : ObservableObject
 {
     private readonly Action<int, double> _heightChanged;
     private readonly List<SpreadsheetCellViewModel> _cells;
+    private bool _applyingHeight;
 
     public SpreadsheetRowViewModel(
         int number,
@@ -2963,7 +3271,23 @@ public sealed partial class SpreadsheetRowViewModel : ObservableObject
     private double _height;
 
     partial void OnHeightChanged(double value)
-        => _heightChanged(Number - 1, value);
+    {
+        if (!_applyingHeight)
+            _heightChanged(Number - 1, value);
+    }
+
+    public void ApplyHeight(double value)
+    {
+        _applyingHeight = true;
+        try
+        {
+            Height = value;
+        }
+        finally
+        {
+            _applyingHeight = false;
+        }
+    }
 }
 
 public sealed partial class SheetButtonViewModel : ObservableObject

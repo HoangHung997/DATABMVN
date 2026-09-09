@@ -77,122 +77,10 @@
             <Setter Property="BorderBrush" Value="#217346" />
             <Setter Property="BorderThickness" Value="0,0,0,2" />
         </Style>
-        <Style Selector="Button.sheet-nav">
-            <Setter Property="Width" Value="27" />
-            <Setter Property="MinWidth" Value="27" />
-            <Setter Property="MinHeight" Value="28" />
-            <Setter Property="Padding" Value="5" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderBrush" Value="Transparent" />
-        </Style>
-        <Style Selector="Button.sheet-nav:pointerover">
-            <Setter Property="Background" Value="#E5E7EB" />
-        </Style>
-        <Style Selector="SplitButton.color-tool">
-            <Setter Property="MinWidth" Value="46" />
-            <Setter Property="MinHeight" Value="27" />
-            <Setter Property="Padding" Value="4,2" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderBrush" Value="Transparent" />
-        </Style>
-        <Style Selector="Button.color-swatch">
-            <Setter Property="Width" Value="21" />
-            <Setter Property="Height" Value="21" />
-            <Setter Property="MinWidth" Value="21" />
-            <Setter Property="MinHeight" Value="21" />
-            <Setter Property="Padding" Value="0" />
-            <Setter Property="Margin" Value="1" />
-            <Setter Property="BorderBrush" Value="#CBD5E1" />
-            <Setter Property="BorderThickness" Value="1" />
-        </Style>
-        <Style Selector="Button.color-swatch:pointerover">
-            <Setter Property="BorderBrush" Value="#217346" />
-            <Setter Property="BorderThickness" Value="2" />
-        </Style>
-        <Style Selector="Button.home-tool, ToggleButton.home-tool">
-            <Setter Property="MinWidth" Value="28" />
-            <Setter Property="MinHeight" Value="27" />
-            <Setter Property="Padding" Value="4,2" />
-            <Setter Property="Margin" Value="0,0,2,0" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderBrush" Value="Transparent" />
-        </Style>
-        <Style Selector="Button.home-tool:pointerover, ToggleButton.home-tool:pointerover">
-            <Setter Property="Background" Value="#E8F2EC" />
-            <Setter Property="BorderBrush" Value="#A9CDBB" />
-        </Style>
-        <Style Selector="ToggleButton.home-tool:checked">
-            <Setter Property="Background" Value="#D9EDE1" />
-            <Setter Property="BorderBrush" Value="#217346" />
-        </Style>
-        <Style Selector="ToggleButton.home-tool:checked /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="#D9EDE1" />
-            <Setter Property="BorderBrush" Value="#217346" />
-            <Setter Property="Foreground" Value="#14532D" />
-        </Style>
-        <Style Selector="Border.ribbon-group">
-            <Setter Property="BorderBrush" Value="#CBD5E1" />
-            <Setter Property="BorderThickness" Value="0,0,1,0" />
-            <Setter Property="Padding" Value="5,2,5,1" />
-            <Setter Property="MinHeight" Value="76" />
-        </Style>
-        <Style Selector="TextBlock.ribbon-caption">
-            <Setter Property="Foreground" Value="#64748B" />
-            <Setter Property="FontSize" Value="10" />
-            <Setter Property="HorizontalAlignment" Value="Center" />
-            <Setter Property="VerticalAlignment" Value="Bottom" />
-        </Style>
-        <Style Selector="Button.ribbon-small">
-            <Setter Property="MinWidth" Value="82" />
-            <Setter Property="MinHeight" Value="20" />
-            <Setter Property="Padding" Value="5,1" />
-            <Setter Property="HorizontalContentAlignment" Value="Left" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderBrush" Value="Transparent" />
-        </Style>
-        <Style Selector="Button.ribbon-small:pointerover">
-            <Setter Property="Background" Value="#E8F2EC" />
-            <Setter Property="BorderBrush" Value="#A9CDBB" />
-        </Style>
-        <Style Selector="Button.ribbon-large, ToggleButton.ribbon-large">
-            <Setter Property="MinWidth" Value="52" />
-            <Setter Property="MinHeight" Value="54" />
-            <Setter Property="Padding" Value="5,2" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderBrush" Value="Transparent" />
-        </Style>
-        <Style Selector="Button.ribbon-large:pointerover, ToggleButton.ribbon-large:pointerover">
-            <Setter Property="Background" Value="#E8F2EC" />
-            <Setter Property="BorderBrush" Value="#A9CDBB" />
-        </Style>
-        <Style Selector="ToggleButton.ribbon-large:checked">
-            <Setter Property="Foreground" Value="#FFFFFF" />
-            <Setter Property="Background" Value="#217346" />
-            <Setter Property="BorderBrush" Value="#185C37" />
-        </Style>
-        <Style Selector="ToggleButton.ribbon-large:checked /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Foreground" Value="#FFFFFF" />
-            <Setter Property="Background" Value="#217346" />
-            <Setter Property="BorderBrush" Value="#185C37" />
-        </Style>
-        <Style Selector="ToggleButton.ribbon-large:checked TextBlock">
-            <Setter Property="Foreground" Value="#FFFFFF" />
-        </Style>
         <Style Selector="PathIcon.ribbon-icon">
             <Setter Property="Width" Value="17" />
             <Setter Property="Height" Value="17" />
             <Setter Property="Foreground" Value="#334155" />
-        </Style>
-        <Style Selector="PathIcon.ribbon-icon-large">
-            <Setter Property="Width" Value="25" />
-            <Setter Property="Height" Value="25" />
-            <Setter Property="Foreground" Value="#217346" />
-        </Style>
-        <Style Selector="ToggleButton.home-tool:checked PathIcon.ribbon-icon">
-            <Setter Property="Foreground" Value="#14532D" />
-        </Style>
-        <Style Selector="ToggleButton.ribbon-large:checked PathIcon.ribbon-icon-large">
-            <Setter Property="Foreground" Value="#FFFFFF" />
         </Style>
         <Style Selector="ToggleButton.pin-toggle">
             <Setter Property="Foreground" Value="#0F172A" />
@@ -210,6 +98,21 @@
             <Setter Property="Foreground" Value="#0F172A" />
             <Setter Property="FontSize" Value="15" />
             <Setter Property="Padding" Value="10,5" />
+        </Style>
+        <Style Selector=".nera-document-shell TabItem">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Padding" Value="12,5" />
+        </Style>
+        <Style Selector=".nera-document-shell TextBlock">
+            <Setter Property="FontSize" Value="12" />
+        </Style>
+        <Style Selector=".nera-document-shell Button">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="MinHeight" Value="0" />
+        </Style>
+        <Style Selector=".nera-document-shell ComboBox">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="MinHeight" Value="0" />
         </Style>
         <Style Selector="DataGrid">
             <Setter Property="Foreground" Value="#0F172A" />
@@ -248,19 +151,6 @@
         <Style Selector="DataGridColumnHeader">
             <Setter Property="Foreground" Value="#0F172A" />
             <Setter Property="Background" Value="#EEF2F7" />
-        </Style>
-        <Style Selector="DataGrid.native-spreadsheet DataGridRow:selected">
-            <Setter Property="Background" Value="#FFFFFF" />
-        </Style>
-        <Style Selector="DataGrid.native-spreadsheet DataGridRow:selected DataGridCell">
-            <Setter Property="Background" Value="#FFFFFF" />
-        </Style>
-        <Style Selector="DataGrid.native-spreadsheet DataGridCell.native-current-cell">
-            <Setter Property="BorderBrush" Value="#217346" />
-            <Setter Property="BorderThickness" Value="2" />
-        </Style>
-        <Style Selector="DataGrid.native-spreadsheet DataGridCell TextBlock">
-            <Setter Property="Margin" Value="0" />
         </Style>
     </Window.Styles>
 
@@ -571,326 +461,54 @@
 
                 <UserControl x:Name="DocumentTabView"
                              IsVisible="{Binding IsDocumentTabSelected}">
-                <Grid RowDefinitions="Auto,*"
-                      RowSpacing="6">
-                    <Border Background="#FFFFFF"
-                            BorderBrush="#D9DEE8"
-                            BorderThickness="1"
-                             CornerRadius="5"
-                             Padding="6">
-                        <Grid RowDefinitions="Auto,Auto,Auto"
-                              RowSpacing="4">
-                            <Grid ColumnDefinitions="Auto,*,260"
-                                  ColumnSpacing="8">
-                                <Button Content="Ve Main"
-                                        MinWidth="72"
-                                        Click="GoMain_Click" />
-                                <TextBlock Grid.Column="1"
-                                           Text="{Binding SpreadsheetEditorStatus}"
-                                           VerticalAlignment="Center"
-                                           TextTrimming="CharacterEllipsis"
-                                           Foreground="#475569" />
-                                <Grid Grid.Column="2">
-                                    <TextBox x:Name="DocumentFilterBox"
-                                             Padding="29,2,6,2"
-                                             PlaceholderText="Tim trong cot B"
-                                             ToolTip.Tip="Loc dong theo noi dung cot B"
-                                             TextChanged="DocumentFilter_TextChanged" />
-                                    <PathIcon Classes="ribbon-icon"
-                                              Data="{StaticResource IconSearch}"
-                                              Width="16"
-                                              Height="16"
-                                              Margin="8,0,0,0"
-                                              HorizontalAlignment="Left"
-                                              VerticalAlignment="Center"
-                                              IsHitTestVisible="False" />
-                                </Grid>
+                    <Grid>
+                        <controls:NeraSpreadsheetDocumentShell
+                            x:Name="DocumentShell"
+                            Classes="nera-document-shell"
+                            ActiveWorksheetChanged="DocumentShell_ActiveWorksheetChanged"
+                            SaveRequested="DocumentShell_SaveRequested"
+                            InteractionFailed="DocumentShell_InteractionFailed" />
+
+                        <StackPanel Orientation="Horizontal"
+                                    Spacing="5"
+                                    Margin="0,2,6,0"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Top"
+                                    ZIndex="10">
+                            <Grid Width="300">
+                                <TextBox x:Name="DocumentFilterBox"
+                                         Height="30"
+                                         Padding="29,2,6,2"
+                                         PlaceholderText="Tim trong cot B"
+                                         ToolTip.Tip="Loc dong theo noi dung cot B"
+                                         TextChanged="DocumentFilter_TextChanged" />
+                                <PathIcon Classes="ribbon-icon"
+                                          Data="{StaticResource IconSearch}"
+                                          Width="16"
+                                          Height="16"
+                                          Margin="8,0,0,0"
+                                          HorizontalAlignment="Left"
+                                          VerticalAlignment="Center"
+                                          IsHitTestVisible="False" />
                             </Grid>
-
-                            <ScrollViewer Grid.Row="1"
-                                          HorizontalScrollBarVisibility="Auto"
-                                          VerticalScrollBarVisibility="Disabled">
-                                <StackPanel Orientation="Horizontal"
-                                            Spacing="3">
-                                    <Border Classes="ribbon-group">
-                                        <Grid RowDefinitions="*,Auto">
-                                            <StackPanel Orientation="Horizontal" Spacing="2">
-                                                <Button Classes="ribbon-large" Click="DocumentPaste_Click" ToolTip.Tip="Dan (Ctrl+V)">
-                                                    <StackPanel Spacing="1">
-                                                        <PathIcon Classes="ribbon-icon-large" Data="{StaticResource IconPasteLarge}" HorizontalAlignment="Center" />
-                                                        <TextBlock Text="Dan" HorizontalAlignment="Center" />
-                                                    </StackPanel>
-                                                </Button>
-                                                <StackPanel Spacing="2">
-                                                    <Button Classes="ribbon-small" Click="DocumentCut_Click" ToolTip.Tip="Cat (Ctrl+X)">
-                                                        <StackPanel Orientation="Horizontal" Spacing="6"><PathIcon Classes="ribbon-icon" Data="{StaticResource IconCut}" /><TextBlock Text="Cat" /></StackPanel>
-                                                    </Button>
-                                                    <Button Classes="ribbon-small" Click="DocumentCopy_Click" ToolTip.Tip="Sao chep (Ctrl+C)">
-                                                        <StackPanel Orientation="Horizontal" Spacing="6"><PathIcon Classes="ribbon-icon" Data="{StaticResource IconCopy}" /><TextBlock Text="Copy" /></StackPanel>
-                                                    </Button>
-                                                    <Button Classes="ribbon-small" Click="DocumentPasteSpecial_Click" ToolTip.Tip="Dan dac biet (Ctrl+Shift+V)">
-                                                        <StackPanel Orientation="Horizontal" Spacing="6"><PathIcon Classes="ribbon-icon" Data="{StaticResource IconPasteSpecial}" /><TextBlock Text="Dan khac" /></StackPanel>
-                                                    </Button>
-                                                </StackPanel>
-                                            </StackPanel>
-                                            <TextBlock Grid.Row="1" Classes="ribbon-caption" Text="Clipboard" />
-                                        </Grid>
-                                    </Border>
-
-                                    <Border Classes="ribbon-group">
-                                        <Grid RowDefinitions="*,Auto">
-                                            <Grid RowDefinitions="Auto,Auto" RowSpacing="3">
-                                                <StackPanel Orientation="Horizontal" Spacing="3">
-                                                    <ComboBox x:Name="DocumentFontFamilyCombo" Width="138" ItemsSource="{Binding SpreadsheetFontFamilies}" SelectedIndex="0" ToolTip.Tip="Font chu" SelectionChanged="DocumentFontFamily_SelectionChanged" />
-                                                    <ComboBox x:Name="DocumentFontSizeCombo" Width="58" ItemsSource="{Binding SpreadsheetFontSizes}" SelectedIndex="3" ToolTip.Tip="Co chu" SelectionChanged="DocumentFontSize_SelectionChanged" />
-                                                    <Button Classes="home-tool" Tag="up" ToolTip.Tip="Tang co chu" Click="DocumentFontSizeStep_Click"><PathIcon Classes="ribbon-icon" Data="{StaticResource IconFontIncrease}" /></Button>
-                                                    <Button Classes="home-tool" Tag="down" ToolTip.Tip="Giam co chu" Click="DocumentFontSizeStep_Click"><PathIcon Classes="ribbon-icon" Data="{StaticResource IconFontDecrease}" /></Button>
-                                                </StackPanel>
-                                                <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="2">
-                                                    <ToggleButton x:Name="DocumentBoldButton" Classes="home-tool" Tag=".uno:Bold" ToolTip.Tip="In dam (Ctrl+B)" Click="DocumentFormatButton_Click"><PathIcon Classes="ribbon-icon" Data="{StaticResource IconBold}" /></ToggleButton>
-                                                    <ToggleButton x:Name="DocumentItalicButton" Classes="home-tool" Tag=".uno:Italic" ToolTip.Tip="In nghieng (Ctrl+I)" Click="DocumentFormatButton_Click"><PathIcon Classes="ribbon-icon" Data="{StaticResource IconItalic}" /></ToggleButton>
-                                                    <ToggleButton x:Name="DocumentUnderlineButton" Classes="home-tool" Tag=".uno:UnderlineSingle" ToolTip.Tip="Gach chan (Ctrl+U)" Click="DocumentFormatButton_Click"><PathIcon Classes="ribbon-icon" Data="{StaticResource IconUnderline}" /></ToggleButton>
-                                                    <ToggleButton x:Name="DocumentStrikeButton" Classes="home-tool" Tag=".uno:Strikeout" ToolTip.Tip="Gach ngang" Click="DocumentFormatButton_Click"><PathIcon Classes="ribbon-icon" Data="{StaticResource IconStrike}" /></ToggleButton>
-                                                    <SplitButton x:Name="DocumentFillColorButton" Classes="color-tool" ToolTip.Tip="Mau nen" Click="DocumentFillColorApply_Click">
-                                                        <Grid Width="20" Height="20" RowDefinitions="*,3">
-                                                            <PathIcon Classes="ribbon-icon" Data="{StaticResource IconFillColor}" HorizontalAlignment="Center" />
-                                                            <Border x:Name="DocumentFillColorStrip" Grid.Row="1" Background="#FFF2CC" />
-                                                        </Grid>
-                                                        <SplitButton.Flyout>
-                                                            <Flyout>
-                                                                <Border Width="252" Padding="10" Background="#FFFFFF" BorderBrush="#B8C0CC" BorderThickness="1">
-                                                                    <StackPanel Spacing="6">
-                                                                        <Button HorizontalContentAlignment="Left" Click="DocumentNoFill_Click">
-                                                                            <StackPanel Orientation="Horizontal" Spacing="7"><PathIcon Classes="ribbon-icon" Data="{StaticResource IconFillColor}" /><TextBlock Text="Khong mau" /></StackPanel>
-                                                                        </Button>
-                                                                        <TextBlock Text="Theme Colors" FontWeight="SemiBold" FontSize="11" />
-                                                                        <ItemsControl Width="230" ItemsSource="{Binding SpreadsheetThemeColors}">
-                                                                            <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-                                                                            <ItemsControl.ItemTemplate><DataTemplate x:DataType="vm:WordFieldColorOption"><Button Classes="color-swatch" Background="{Binding Hex}" ToolTip.Tip="{Binding Name}" Click="DocumentFillColorSwatch_Click" /></DataTemplate></ItemsControl.ItemTemplate>
-                                                                        </ItemsControl>
-                                                                        <TextBlock Text="Standard Colors" FontWeight="SemiBold" FontSize="11" />
-                                                                        <ItemsControl Width="230" ItemsSource="{Binding SpreadsheetStandardColors}">
-                                                                            <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-                                                                            <ItemsControl.ItemTemplate><DataTemplate x:DataType="vm:WordFieldColorOption"><Button Classes="color-swatch" Background="{Binding Hex}" ToolTip.Tip="{Binding Name}" Click="DocumentFillColorSwatch_Click" /></DataTemplate></ItemsControl.ItemTemplate>
-                                                                        </ItemsControl>
-                                                                        <TextBlock Text="Recent Colors" FontWeight="SemiBold" FontSize="11" />
-                                                                        <ItemsControl Width="230" MinHeight="23" ItemsSource="{Binding SpreadsheetRecentColors}">
-                                                                            <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-                                                                            <ItemsControl.ItemTemplate><DataTemplate x:DataType="vm:WordFieldColorOption"><Button Classes="color-swatch" Background="{Binding Hex}" ToolTip.Tip="{Binding Name}" Click="DocumentFillColorSwatch_Click" /></DataTemplate></ItemsControl.ItemTemplate>
-                                                                        </ItemsControl>
-                                                                    </StackPanel>
-                                                                </Border>
-                                                            </Flyout>
-                                                        </SplitButton.Flyout>
-                                                    </SplitButton>
-                                                    <SplitButton x:Name="DocumentTextColorButton" Classes="color-tool" ToolTip.Tip="Mau chu" Click="DocumentTextColorApply_Click">
-                                                        <Grid Width="20" Height="20" RowDefinitions="*,3">
-                                                            <PathIcon Classes="ribbon-icon" Data="{StaticResource IconTextColor}" HorizontalAlignment="Center" />
-                                                            <Border x:Name="DocumentTextColorStrip" Grid.Row="1" Background="#000000" />
-                                                        </Grid>
-                                                        <SplitButton.Flyout>
-                                                            <Flyout>
-                                                                <Border Width="252" Padding="10" Background="#FFFFFF" BorderBrush="#B8C0CC" BorderThickness="1">
-                                                                    <StackPanel Spacing="6">
-                                                                        <Button HorizontalContentAlignment="Left" Click="DocumentAutomaticTextColor_Click">
-                                                                            <StackPanel Orientation="Horizontal" Spacing="7"><PathIcon Classes="ribbon-icon" Data="{StaticResource IconTextColor}" /><TextBlock Text="Automatic" /></StackPanel>
-                                                                        </Button>
-                                                                        <TextBlock Text="Theme Colors" FontWeight="SemiBold" FontSize="11" />
-                                                                        <ItemsControl Width="230" ItemsSource="{Binding SpreadsheetThemeColors}">
-                                                                            <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-                                                                            <ItemsControl.ItemTemplate><DataTemplate x:DataType="vm:WordFieldColorOption"><Button Classes="color-swatch" Background="{Binding Hex}" ToolTip.Tip="{Binding Name}" Click="DocumentTextColorSwatch_Click" /></DataTemplate></ItemsControl.ItemTemplate>
-                                                                        </ItemsControl>
-                                                                        <TextBlock Text="Standard Colors" FontWeight="SemiBold" FontSize="11" />
-                                                                        <ItemsControl Width="230" ItemsSource="{Binding SpreadsheetStandardColors}">
-                                                                            <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-                                                                            <ItemsControl.ItemTemplate><DataTemplate x:DataType="vm:WordFieldColorOption"><Button Classes="color-swatch" Background="{Binding Hex}" ToolTip.Tip="{Binding Name}" Click="DocumentTextColorSwatch_Click" /></DataTemplate></ItemsControl.ItemTemplate>
-                                                                        </ItemsControl>
-                                                                        <TextBlock Text="Recent Colors" FontWeight="SemiBold" FontSize="11" />
-                                                                        <ItemsControl Width="230" MinHeight="23" ItemsSource="{Binding SpreadsheetRecentColors}">
-                                                                            <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-                                                                            <ItemsControl.ItemTemplate><DataTemplate x:DataType="vm:WordFieldColorOption"><Button Classes="color-swatch" Background="{Binding Hex}" ToolTip.Tip="{Binding Name}" Click="DocumentTextColorSwatch_Click" /></DataTemplate></ItemsControl.ItemTemplate>
-                                                                        </ItemsControl>
-                                                                    </StackPanel>
-                                                                </Border>
-                                                            </Flyout>
-                                                        </SplitButton.Flyout>
-                                                    </SplitButton>
-                                                </StackPanel>
-                                            </Grid>
-                                            <TextBlock Grid.Row="1" Classes="ribbon-caption" Text="Font" />
-                                        </Grid>
-                                    </Border>
-
-                                    <Border Classes="ribbon-group">
-                                        <Grid RowDefinitions="*,Auto">
-                                            <Grid RowDefinitions="Auto,Auto" RowSpacing="3">
-                                                <StackPanel Orientation="Horizontal" Spacing="2">
-                                                    <Button Classes="home-tool" Tag=".uno:AlignTop" ToolTip.Tip="Can tren" Click="DocumentFormatButton_Click"><PathIcon Classes="ribbon-icon" Data="{StaticResource IconAlignTop}" /></Button>
-                                                    <Button Classes="home-tool" Tag=".uno:AlignMiddle" ToolTip.Tip="Can giua doc" Click="DocumentFormatButton_Click"><PathIcon Classes="ribbon-icon" Data="{StaticResource IconAlignMiddle}" /></Button>
-                                                    <Button Classes="home-tool" Tag=".uno:AlignBottom" ToolTip.Tip="Can duoi" Click="DocumentFormatButton_Click"><PathIcon Classes="ribbon-icon" Data="{StaticResource IconAlignBottom}" /></Button>
-                                                    <ToggleButton x:Name="DocumentWrapButton" Classes="home-tool" MinWidth="82" Tag=".uno:WrapText" ToolTip.Tip="Tu dong xuong dong" Click="DocumentFormatButton_Click"><StackPanel Orientation="Horizontal" Spacing="5"><PathIcon Classes="ribbon-icon" Data="{StaticResource IconWrap}" /><TextBlock Text="Wrap Text" /></StackPanel></ToggleButton>
-                                                </StackPanel>
-                                                <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="2">
-                                                    <Button Classes="home-tool" Tag=".uno:CommonAlignLeft" ToolTip.Tip="Can trai" Click="DocumentFormatButton_Click"><PathIcon Classes="ribbon-icon" Data="{StaticResource IconAlignLeft}" /></Button>
-                                                    <Button Classes="home-tool" Tag=".uno:CommonAlignHorizontalCenter" ToolTip.Tip="Can giua" Click="DocumentFormatButton_Click"><PathIcon Classes="ribbon-icon" Data="{StaticResource IconAlignCenter}" /></Button>
-                                                    <Button Classes="home-tool" Tag=".uno:CommonAlignRight" ToolTip.Tip="Can phai" Click="DocumentFormatButton_Click"><PathIcon Classes="ribbon-icon" Data="{StaticResource IconAlignRight}" /></Button>
-                                                </StackPanel>
-                                            </Grid>
-                                            <TextBlock Grid.Row="1" Classes="ribbon-caption" Text="Alignment" />
-                                        </Grid>
-                                    </Border>
-
-                                    <Border Classes="ribbon-group">
-                                        <Grid RowDefinitions="*,Auto">
-                                            <StackPanel Spacing="3">
-                                                <ComboBox x:Name="DocumentNumberFormatCombo" Width="158" SelectedIndex="0" SelectionChanged="DocumentNumberFormat_SelectionChanged">
-                                                    <ComboBoxItem Content="General" Tag="General" />
-                                                    <ComboBoxItem Content="Number" Tag="#,##0.00" />
-                                                    <ComboBoxItem Content="Currency" Tag="#,##0 [$VND]" />
-                                                    <ComboBoxItem Content="Percent" Tag="0.00%" />
-                                                    <ComboBoxItem Content="Date" Tag="dd/mm/yyyy" />
-                                                    <ComboBoxItem Content="Text" Tag="@" />
-                                                </ComboBox>
-                                                <StackPanel Orientation="Horizontal" Spacing="2">
-                                                    <Button Classes="home-tool" Tag="#,##0 [$VND]" ToolTip.Tip="Tien te" Click="DocumentNumberButton_Click"><PathIcon Classes="ribbon-icon" Data="{StaticResource IconMoney}" /></Button>
-                                                    <Button Classes="home-tool" Tag="0%" ToolTip.Tip="Phan tram" Click="DocumentNumberButton_Click"><PathIcon Classes="ribbon-icon" Data="{StaticResource IconPercent}" /></Button>
-                                                    <Button Classes="home-tool" Tag="#,##0" ToolTip.Tip="Phan tach hang nghin" Click="DocumentNumberButton_Click"><PathIcon Classes="ribbon-icon" Data="{StaticResource IconComma}" /></Button>
-                                                    <Button Classes="home-tool" Tag="#,##0.0" ToolTip.Tip="Them chu so thap phan" Click="DocumentNumberButton_Click"><PathIcon Classes="ribbon-icon" Data="{StaticResource IconDecimalIncrease}" /></Button>
-                                                    <Button Classes="home-tool" Tag="#,##0" ToolTip.Tip="Giam chu so thap phan" Click="DocumentNumberButton_Click"><PathIcon Classes="ribbon-icon" Data="{StaticResource IconDecimalDecrease}" /></Button>
-                                                </StackPanel>
-                                            </StackPanel>
-                                            <TextBlock Grid.Row="1" Classes="ribbon-caption" Text="Number" />
-                                        </Grid>
-                                    </Border>
-
-                                    <Border Classes="ribbon-group">
-                                        <Grid RowDefinitions="*,Auto">
-                                            <ToggleButton x:Name="DocumentFreezeButton" Classes="ribbon-large" MinWidth="82" IsChecked="{Binding IsFreezePaneActive, Mode=OneWay}" ToolTip.Tip="Khoa hang phia tren va cot ben trai" Click="DocumentFreezeButton_Click">
-                                                <StackPanel Spacing="1"><PathIcon Classes="ribbon-icon-large" Data="{StaticResource IconFreezePanes}" HorizontalAlignment="Center" /><TextBlock Text="Freeze Panes" HorizontalAlignment="Center" /></StackPanel>
-                                            </ToggleButton>
-                                            <TextBlock Grid.Row="1" Classes="ribbon-caption" Text="Window" />
-                                        </Grid>
-                                    </Border>
-                                </StackPanel>
-                            </ScrollViewer>
-
-                            <Grid Grid.Row="2"
-                                  ColumnDefinitions="72,Auto,*"
-                                  ColumnSpacing="5">
-                                <TextBox x:Name="DocumentCellReferenceBox"
-                                         IsReadOnly="True"
-                                         Text="A1"
-                                         HorizontalContentAlignment="Center"
-                                         ToolTip.Tip="O dang chon" />
-                                <TextBlock Grid.Column="1"
-                                           Text="fx"
-                                           FontStyle="Italic"
-                                           VerticalAlignment="Center" />
-                                <TextBox Grid.Column="2"
-                                         x:Name="DocumentFormulaBox"
-                                         PlaceholderText="Nhap gia tri hoac cong thuc, nhan Enter de ap dung"
-                                         GotFocus="DocumentFormulaBox_GotFocus"
-                                         TextChanged="DocumentFormulaBox_TextChanged"
-                                         KeyDown="DocumentFormulaBox_KeyDown" />
-                            </Grid>
-                        </Grid>
-                    </Border>
-
-                    <Border Grid.Row="1"
-                             Background="#FFFFFF"
-                            BorderBrush="#D9DEE8"
-                            BorderThickness="1"
-                             CornerRadius="5">
-                        <Grid RowDefinitions="*,Auto">
-                            <controls:LibreOfficeKitSpreadsheetControl
-                                           x:Name="LibreOfficeSpreadsheet"
-                                           Grid.Row="0"
-                                           IsVisible="False" />
-                            <controls:VirtualSpreadsheetViewport
-                                      x:Name="DocumentViewport"
-                                      Grid.Row="0"
-                                      IsVisible="{Binding UseNativeSpreadsheetFallback}"
-                                      UseExternalHorizontalScrollbar="True"
-                                      ActiveCellChanged="DocumentViewport_ActiveCellChanged"
-                                      FormulaReferencePointed="DocumentViewport_FormulaReferencePointed"
-                                      ColumnExpansionRequested="DocumentViewport_ColumnExpansionRequested"
-                                      GridExpansionRequested="DocumentViewport_GridExpansionRequested"
-                                      CellFormatPasteRequested="DocumentViewport_CellFormatPasteRequested"
-                                      BatchEditStarted="DocumentViewport_BatchEditStarted"
-                                      BatchEditCompleted="DocumentViewport_BatchEditCompleted"
-                                      ColumnWidthsChanged="DocumentViewport_ColumnWidthsChanged"
-                                      HorizontalScrollChanged="DocumentViewport_HorizontalScrollChanged"
-                                      ZoomChanged="DocumentViewport_ZoomChanged"
-                                      SizeChanged="DocumentViewport_SizeChanged" />
-
-                            <Border Grid.Row="1"
-                                    Background="#F3F4F6"
-                                    BorderBrush="#C7CDD6"
-                                    BorderThickness="0,1,0,0"
-                                    Padding="2,0">
-                                <Grid MinHeight="29">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="360" MinWidth="90" MaxWidth="700" />
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="8" />
-                                        <ColumnDefinition Width="*" MinWidth="120" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" Orientation="Horizontal">
-                                        <Button Classes="sheet-nav" ToolTip.Tip="Cuon tab sheet sang trai" Click="DocumentSheetScrollLeft_Click"><PathIcon Classes="ribbon-icon" Data="{StaticResource IconChevronLeft}" /></Button>
-                                        <Button Classes="sheet-nav" ToolTip.Tip="Cuon tab sheet sang phai" Click="DocumentSheetScrollRight_Click"><PathIcon Classes="ribbon-icon" Data="{StaticResource IconChevronRight}" /></Button>
-                                    </StackPanel>
-                                    <ScrollViewer Grid.Column="1"
-                                                  x:Name="DocumentSheetScrollViewer"
-                                                  MinWidth="90"
-                                                  HorizontalScrollBarVisibility="Hidden"
-                                                  VerticalScrollBarVisibility="Disabled">
-                                        <ItemsControl ItemsSource="{Binding DocumentSheetButtons}">
-                                            <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-                                            <ItemsControl.ItemTemplate>
-                                                <DataTemplate x:DataType="vm:SheetButtonViewModel">
-                                                    <Button Classes="sheet-tab"
-                                                            Classes.sheet-selected="{Binding IsSelected}"
-                                                            Content="{Binding Name}"
-                                                            Tag="{Binding Name}"
-                                                            Click="DocumentSheetButton_Click" />
-                                                </DataTemplate>
-                                            </ItemsControl.ItemTemplate>
-                                        </ItemsControl>
-                                    </ScrollViewer>
-                                    <Button Grid.Column="2" Classes="sheet-nav" ToolTip.Tip="Danh sach tat ca sheet" Click="DocumentSheetList_Click"><PathIcon Classes="ribbon-icon" Data="{StaticResource IconMoreHorizontal}" /></Button>
-                                    <Button Grid.Column="3" Classes="sheet-nav" ToolTip.Tip="Them worksheet moi" Click="DocumentAddSheet_Click"><PathIcon Classes="ribbon-icon" Data="{StaticResource IconAdd}" /></Button>
-                                    <GridSplitter Grid.Column="4"
-                                                  Cursor="SizeWestEast"
-                                                  ResizeDirection="Columns"
-                                                  ResizeBehavior="PreviousAndNext"
-                                                  ShowsPreview="False"
-                                                  Background="Transparent"
-                                                  ToolTip.Tip="Keo de chia do rong tab sheet va thanh cuon" />
-                                    <StackPanel Grid.Column="4" Spacing="2" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
-                                        <Ellipse Width="2" Height="2" Fill="#64748B" />
-                                        <Ellipse Width="2" Height="2" Fill="#64748B" />
-                                        <Ellipse Width="2" Height="2" Fill="#64748B" />
-                                    </StackPanel>
-                                    <ScrollBar Grid.Column="5"
-                                               x:Name="DocumentHorizontalScrollBar"
-                                               Orientation="Horizontal"
-                                               Minimum="0"
-                                               SmallChange="48"
-                                               Height="14"
-                                               MinWidth="120"
-                                               Margin="5,0,0,0"
-                                               Background="#D1D5DB"
-                                               Foreground="#64748B"
-                                               VerticalAlignment="Center"
-                                               ValueChanged="DocumentHorizontalScrollBar_ValueChanged" />
-                                </Grid>
-                            </Border>
-                        </Grid>
-                    </Border>
-
-                </Grid>
+                            <Button x:Name="DocumentRibbonToggleButton"
+                                    Width="30"
+                                    Height="30"
+                                    Padding="6"
+                                    Click="DocumentRibbonToggle_Click"
+                                    ToolTip.Tip="Thu gon Trang dau"
+                                    AutomationProperties.Name="Thu gon hoac mo rong Trang dau">
+                                <PathIcon x:Name="DocumentRibbonToggleIcon"
+                                          Classes="ribbon-icon"
+                                          Data="{StaticResource IconChevronDown}"
+                                          RenderTransformOrigin="50%,50%">
+                                    <PathIcon.RenderTransform>
+                                        <RotateTransform Angle="180" />
+                                    </PathIcon.RenderTransform>
+                                </PathIcon>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
                 </UserControl>
 
                 <UserControl x:Name="FieldListTabView"

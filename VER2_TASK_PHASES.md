@@ -1,5 +1,40 @@
 # H2 Ver2 Task Phases
 
+## Phase 39 - NeraSpreadsheetControl Avalonia replacement
+- [x] Create isolated branch `feature/nera-avalonia-viewport` from repository base branch `master` and a separate worktree at `D:\VSstudio\DataBMVN\H2.Ver2-nera-avalonia`.
+- [x] Pin `HoangHung997/NeraSpreadSheet` as a submodule on `feature/avalonia-001-host`; verify the Avalonia project builds from source.
+- [x] Replace the Document tab `VirtualSpreadsheetViewport` with `NeraSpreadsheetControl` and remove the old custom drawing control from the runtime path.
+- [x] Load one Nera `SpreadsheetSession` from the already-read DLDA bytes and keep it alive until another workbook is selected or the app closes.
+- [x] Mirror only changed cells, formula results, formats, row heights, column widths and freeze state into H2's Main projection and targeted OpenXML save queue.
+- [x] Replace the complete Document spreadsheet surface with Nera's ribbon, formula bar, grid, scrollbars and sheet tabs; retain only H2's live filter for column B outside the Nera shell.
+- [x] After validating the full reference shell, compact Document to the final user-approved layout: keep only the Home ribbon tab and hide the Nera title, File/QAT chrome, backstage, minimize/customize buttons and theme footer. Keep DLDA save available through `Ctrl/Cmd+S`.
+- [x] Route formula editing, ribbon formatting, clipboard, scrolling, zoom, sheet switching and freeze commands through Nera APIs.
+- [x] Preserve Main/Document live synchronization without a workbook reload or NAS access during tab changes.
+- [x] Replace old viewport-specific tests with Nera integration tests, run the full test suite, and publish Windows/macOS artifacts.
+
+Phase 39 verification (2026-09-08): H2 Release passed 151/151 tests; Nera Avalonia passed 125/125, OpenXML passed 153/153 and Formulas passed 535/535. The packaged Windows executable opened `Nera_UI_Smoke.dlda`, remained responsive and used about 235 MB working-set memory. Direct mouse automation could not run because the Computer Use helper failed to initialize (`failed to write kernel assets`, OS error 3).
+
+Phase 39 compatibility fix (2026-09-08): `Excel_CV_ThachBich - Copy.dlda` contains Excel conditional formatting of type `duplicateValues`. Strict Nera OpenXML import rejected that unsupported rule, H2 fell back to its calculation engine, and Document consequently received a null session and displayed a blank surface. The H2 Nera host now enables unknown-part preservation so unsupported Excel markup is retained and skipped by the renderer. Both the direct Nera-load regression and the live transitive-formula regression pass on the real Thach Bich workbook. The final packaged Windows app loaded the same workbook and returned responsive with about 794 MB working-set memory.
+
+Phase 39 full-shell correction (2026-09-08): the first H2 host incorrectly used Nera's compact `RibbonProductionCommandCatalog.CreateDefaultDefinition()` audit layout, which is not the polished reference UI. Document now projects the full reference ribbon definition through `NeraRibbonControl`, uses real session command handlers, shows the workbook title, formula bar, Nera grid, sheet strip and footer controls, and leaves only the H2 column-B search outside the shell. Scoped styles prevent H2's 15 px main-tab styling from enlarging Nera's 12 px ribbon. A regression asserts all eight ribbon tabs, three QAT commands and the DLDA save backstage entry. H2 Release passed 151/151 tests with zero warnings/errors; the packaged Windows build opened the real Thach Bich workbook and remained responsive. Computer Use still could not initialize (`failed to write kernel assets`, OS error 3), so no direct mouse claim is recorded for this correction.
+
+Phase 39 compact-shell correction (2026-09-08): the full reference shell above was intentionally superseded after user review. Document now contains only the column-B search, the Home command area, formula bar, Nera grid and sheet tabs. The workbook title, File/QAT row, extra ribbon tabs, backstage, customization/minimize controls, theme picker and Nera footer were removed from the visible UI. Nera Avalonia commit `f890ae26` adds the tested `ShowTopBar` host option instead of relying on visual-tree hiding. The hidden save command and H2 window shortcut both retain `Ctrl+S`/`Cmd+S` DLDA saving. H2 Release passed 151/151 tests and Nera Avalonia passed 126/126; the packaged Windows executable opened the real Thach Bich workbook and remained responsive.
+
+Phase 39 compact-header refinement (2026-09-08): the column-B search and a chevron-only Home expand/collapse button now share the same visual row as the `Trang đầu` tab. The old dedicated search row was removed. Collapsing uses Nera's native `IsMinimized` state, so only the tab/header line remains and the spreadsheet receives the released vertical space without recreating the workbook session.
+
+Phase 39 Ctrl+S save correction (2026-09-08): the window now captures `Ctrl+S`/`Cmd+S` during routed-key tunneling, including when focus is inside Nera's grid, formula bar, or cell editor. Every Document save path commits the active editor before writing targeted OpenXML changes to the source DLDA, and an invalid editor commit prevents a misleading partial save. A regression edits the live Nera RAM session, confirms the Main projection changes in place, saves, and reads the persisted value back from the DLDA without rebuilding the grid. H2 Release passed 152/152 tests.
+
+Phase 39 main promotion (2026-09-09): the completed Nera/Avalonia application is promoted to `main` in `HoangHung997/DATABMVN`. The former remote `main` tip `3ec57cd6a207b7c05f1f04ac0bc96d8abda5c5d0` is preserved as `backup/main-before-nera-20260909`; `ver2-phase38` remains the local pre-Nera behavior reference. The required Nera commit `f890ae2610e0e08175e45ea1b0d8bb7650a24754` is published on `HoangHung997/NeraSpreadSheet` branch `feature/avalonia-001-host`.
+
+Phase 39 one-file artifacts:
+- Windows x64: `dist/phase39-nera/win/H2.Desktop.exe` (`AE79668EB974DDCCC92503D48B55956B38815AD7AC90A301D7270AEA7162D42E`).
+- macOS Apple Silicon: `dist/phase39-nera/mac-arm64/H2.Desktop` (`02FB5B5BC8AA36050739F016E9173A8A392A55C4FFB957CC8266A41D127C1EFB`).
+- macOS Intel: `dist/phase39-nera/mac-x64/H2.Desktop` (`28A850EEDA5C7000016213EC33C2051A7373D4E22F2EC29638020A4B05950146`).
+
+Branch rule: continue H2 development on `main`. Keep `ver2-phase38` unchanged
+as the behavior reference and rollback point; the former GitHub main is kept in
+`backup/main-before-nera-20260909`.
+
 ## Phase 0 - Doc app cu
 - [x] Doc workflow chinh cua WinForms cu.
 - [x] Ghi lai luong: mo DLDA, chon sheet, sua bang truc tiep, chon Word cung thu muc, update field.

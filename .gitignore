@@ -17,6 +17,7 @@ coverage/
 
 publish/
 artifacts/
+dist/
 *.nupkg
 *.snupkg
 

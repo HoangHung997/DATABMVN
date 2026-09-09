@@ -6,6 +6,10 @@
     <Project Path="src/H2.Documents/H2.Documents.csproj" />
     <Project Path="src/H2.WindowsServices/H2.WindowsServices.csproj" />
   </Folder>
+  <Folder Name="/vendor/NeraSpreadSheet/">
+    <Project Path="vendor/NeraSpreadSheet/src/NeraSpreadSheet.Avalonia/NeraSpreadSheet.Avalonia.csproj" />
+    <Project Path="vendor/NeraSpreadSheet/src/NeraSpreadSheet.OpenXml/NeraSpreadSheet.OpenXml.csproj" />
+  </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/H2.AppServices.Tests/H2.AppServices.Tests.csproj" />
     <Project Path="tests/H2.Core.Tests/H2.Core.Tests.csproj" />

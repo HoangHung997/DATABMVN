@@ -729,6 +729,9 @@ public sealed class MainViewModelStartupTests
                 new CommandOnlyHotkeyService(),
                 new TraceAppLogger()));
             viewModel.LoadWorkbook(workbookPath);
+            Assert.True(
+                viewModel.DocumentSpreadsheetSession is not null,
+                $"Nera Document session was not created: {viewModel.SpreadsheetEditorStatus}");
             viewModel.SelectSheet("HSHC");
             SpreadsheetCellViewModel target = viewModel.SpreadsheetRows
                 .First(row => row.Cells.Count > 1 && row.Cells[0].Value == "TenDuAn")
@@ -839,21 +842,23 @@ public sealed class MainViewModelStartupTests
             viewModel.LoadWorkbook(workbookPath);
             Assert.Equal("TTC", viewModel.PreferredDocumentSheet);
             Assert.Equal(["TTC", "DL"], viewModel.DocumentSheetButtons.Select(button => button.Name));
-            viewModel.SetLibreOfficeKitSessionReady("DL");
-            Assert.Equal("TTC", viewModel.PreferredDocumentSheet);
-            Assert.Equal("Native Grid + OpenXML - TTC", viewModel.SpreadsheetEditorStatus);
+            viewModel.SetDocumentEditorActiveSheet("TTC");
+            Assert.Equal("NeraSpreadSheet + OpenXML - TTC", viewModel.SpreadsheetEditorStatus);
             viewModel.SelectSheet("DL");
             viewModel.EnterDocumentTab();
-            Assert.Equal("TTC", viewModel.SelectedSheet);
+            Assert.Equal("DL", viewModel.SelectedSheet);
+            Assert.Equal("TTC", viewModel.DocumentSpreadsheetSession!.ActiveWorksheet.Name);
 
             viewModel.RememberDocumentSheet("DL");
             Assert.True(viewModel.DocumentSheetButtons.Single(button => button.Name == "DL").IsSelected);
+            viewModel.SetDocumentEditorActiveSheet("DL");
             viewModel.RestoreMainSheetAfterDocument();
             Assert.Equal("DL", viewModel.SelectedSheet);
             Assert.Equal("Other sheet", viewModel.SpreadsheetRows[0].Cells[1].Value);
 
             viewModel.EnterDocumentTab();
             Assert.Equal("DL", viewModel.SelectedSheet);
+            Assert.Equal("DL", viewModel.DocumentSpreadsheetSession!.ActiveWorksheet.Name);
         }
         finally
         {
@@ -862,7 +867,7 @@ public sealed class MainViewModelStartupTests
     }
 
     [Fact]
-    public async Task DocumentGrid_WarmsInBackgroundAndReusesTheSameCellModels()
+    public async Task DocumentSession_IsReadyWithoutBuildingAnotherMainGrid()
     {
         string root = Path.Combine(Path.GetTempPath(), "h2-grid-cache-tests-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -873,15 +878,18 @@ public sealed class MainViewModelStartupTests
             MainViewModel viewModel = new();
             viewModel.LoadWorkbook(workbookPath);
             viewModel.SelectSheet("DL");
+            var session = viewModel.DocumentSpreadsheetSession;
+            SpreadsheetRowViewModel firstMainRow = viewModel.SpreadsheetRows[0];
 
             await viewModel.PrepareDocumentTabAsync();
             viewModel.EnterDocumentTab();
-            SpreadsheetRowViewModel firstDocumentRow = viewModel.SpreadsheetRows[0];
             viewModel.RestoreMainSheetAfterDocument();
             viewModel.EnterDocumentTab();
 
-            Assert.Equal("TTC", viewModel.SelectedSheet);
-            Assert.Same(firstDocumentRow, viewModel.SpreadsheetRows[0]);
+            Assert.Equal("DL", viewModel.SelectedSheet);
+            Assert.Same(firstMainRow, viewModel.SpreadsheetRows[0]);
+            Assert.Same(session, viewModel.DocumentSpreadsheetSession);
+            Assert.Equal("TTC", viewModel.DocumentSpreadsheetSession!.ActiveWorksheet.Name);
         }
         finally
         {
@@ -928,6 +936,42 @@ public sealed class MainViewModelStartupTests
             Assert.False(viewModel.HasUnsavedSourceChanges);
             Assert.Equal(
                 "RAM shared edit",
+                new OpenXmlWorkbookReader().ReadTable(workbookPath, "TTC").Rows[0][1]);
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task NeraSessionEdit_SavePipelineWritesDldaWithoutReloading()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "h2-nera-save-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            string workbookPath = Path.Combine(root, "data.dlda");
+            CreateWorkbook(workbookPath, includeExtraSheet: true);
+            MainViewModel viewModel = new(new PlatformServiceSet(
+                new FakeWordIntegration(),
+                new UnsupportedFileAssociationService(),
+                new CommandOnlyHotkeyService(),
+                new TraceAppLogger()));
+
+            viewModel.LoadWorkbook(workbookPath);
+            SpreadsheetRowViewModel originalRow = viewModel.SpreadsheetRows[0];
+            var session = viewModel.DocumentSpreadsheetSession!;
+            session.SetValue(new NeraSpreadSheet.Core.CellAddress(1, 1), "Saved through Nera");
+
+            Assert.True(viewModel.IsWorkbookDirty);
+            Assert.Equal("Saved through Nera", originalRow.Cells[1].Value);
+            Assert.True(await viewModel.SaveWorkbookAsync());
+
+            Assert.Same(originalRow, viewModel.SpreadsheetRows[0]);
+            Assert.False(viewModel.IsWorkbookDirty);
+            Assert.Equal(
+                "Saved through Nera",
                 new OpenXmlWorkbookReader().ReadTable(workbookPath, "TTC").Rows[0][1]);
         }
         finally

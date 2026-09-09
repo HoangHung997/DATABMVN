@@ -16,10 +16,8 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using H2.AppServices;
 using H2.Core;
-using H2.Desktop.Controls;
 using H2.Desktop.Services;
 using H2.Desktop.ViewModels;
-using H2.Documents;
 
 namespace H2.Desktop.Views;
 
@@ -31,18 +29,10 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _fieldSelectionTimer;
     private SpreadsheetRowViewModel? _contextInsertRow;
     private int _contextInsertColumnIndex = -1;
-    private string _documentCellInput = string.Empty;
-    private SpreadsheetCellViewModel? _selectedDocumentCell;
-    private bool _syncingDocumentToolbar;
-    private bool _syncingDocumentFormula;
-    private bool _syncingDocumentHorizontalScroll;
-    private string _currentDocumentTextColor = "#000000";
-    private string _currentDocumentFillColor = "#FFF2CC";
     private double _mainZoomPercent = 100;
     private SpreadsheetCellViewModel? _mainSelectedCell;
     private readonly Dictionary<string, MainGridViewState> _mainGridStates =
         new(StringComparer.OrdinalIgnoreCase);
-    private string? _configuredDocumentSheetName;
     private SpreadsheetRowViewModel? _resizingRow;
     private Control? _rowResizeHandle;
     private Point _rowResizeStart;
@@ -66,7 +56,11 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        KeyDown += MainWindow_KeyDown;
+        AddHandler(
+            InputElement.KeyDownEvent,
+            MainWindow_KeyDown,
+            RoutingStrategies.Tunnel,
+            handledEventsToo: true);
         DataContextChanged += MainWindow_DataContextChanged;
         MainTabs.SelectionChanged += MainTabs_SelectionChanged;
         MainGrid.AddHandler(
@@ -79,7 +73,9 @@ public partial class MainWindow : Window
         Closing += MainWindow_Closing;
         Closed += (_, _) =>
         {
+            RemoveHandler(InputElement.KeyDownEvent, MainWindow_KeyDown);
             _fieldSelectionTimer.Stop();
+            DocumentShell.Dispose();
             (DataContext as MainViewModel)?.CloseInMemoryWorkbook();
         };
         _previousTabIndex = MainTabs.SelectedIndex;
@@ -108,12 +104,6 @@ public partial class MainWindow : Window
             viewModel.UpdateVerNew(result.Mappings);
     }
 
-    private void GoMain_Click(object? sender, RoutedEventArgs e)
-    {
-        if (DataContext is MainViewModel viewModel)
-            viewModel.SelectedTabIndex = 0;
-    }
-
     private void SheetButton_Click(object? sender, RoutedEventArgs e)
     {
         if (DataContext is MainViewModel viewModel && sender is Button { Tag: string sheetName })
@@ -124,310 +114,37 @@ public partial class MainWindow : Window
         }
     }
 
-    private void DocumentSheetButton_Click(object? sender, RoutedEventArgs e)
-    {
-        if (DataContext is not MainViewModel viewModel || sender is not Button { Tag: string sheetName })
-            return;
-
-        SelectDocumentSheet(viewModel, sheetName);
-    }
-
-    private void SelectDocumentSheet(MainViewModel viewModel, string sheetName)
-    {
-        if (string.IsNullOrWhiteSpace(sheetName))
-            return;
-
-        CaptureNativeColumnWidths(viewModel);
-        DocumentViewport.PrepareForSheetChange();
-        viewModel.SetDocumentEditorActiveSheet(sheetName);
-        if (viewModel.UseLibreOfficeKit)
-        {
-            LibreOfficeSpreadsheet.PreferredSheetName = sheetName;
-            LibreOfficeSpreadsheet.SelectSheet(sheetName);
-        }
-        else
-        {
-            viewModel.SelectSheet(sheetName);
-            ConfigureDocumentViewport(viewModel, force: true);
-        }
-    }
-
-    private void DocumentSheetList_Click(object? sender, RoutedEventArgs e)
-    {
-        if (DataContext is not MainViewModel viewModel || sender is not Control target)
-            return;
-
-        var menu = new ContextMenu { MaxHeight = 420, MinWidth = 160 };
-        foreach (SheetButtonViewModel sheet in viewModel.DocumentSheetButtons)
-        {
-            string sheetName = sheet.Name;
-            var item = new MenuItem
-            {
-                Header = sheet.IsSelected ? $"✓  {sheetName}" : $"    {sheetName}"
-            };
-            item.Click += (_, _) => SelectDocumentSheet(viewModel, sheetName);
-            menu.Items.Add(item);
-        }
-
-        menu.Open(target);
-    }
-
-    private void DocumentAddSheet_Click(object? sender, RoutedEventArgs e)
-    {
-        if (DataContext is not MainViewModel viewModel)
-            return;
-
-        CaptureNativeColumnWidths(viewModel);
-        DocumentViewport.CommitPendingEdit();
-        DocumentViewport.PrepareForSheetChange();
-        string? created = viewModel.AddDocumentWorksheet();
-        if (string.IsNullOrWhiteSpace(created))
-            return;
-
-        viewModel.SetDocumentEditorActiveSheet(created);
-        ConfigureDocumentViewport(viewModel, force: true);
-        Dispatcher.UIThread.Post(() => ScrollDocumentSheetTabs(double.MaxValue));
-    }
-
-    private void DocumentSheetScrollLeft_Click(object? sender, RoutedEventArgs e)
-        => ScrollDocumentSheetTabs(-120);
-
-    private void DocumentSheetScrollRight_Click(object? sender, RoutedEventArgs e)
-        => ScrollDocumentSheetTabs(120);
-
-    private void ScrollDocumentSheetTabs(double delta)
-    {
-        double maximum = Math.Max(
-            0,
-            DocumentSheetScrollViewer.Extent.Width - DocumentSheetScrollViewer.Viewport.Width);
-        double offset = Math.Clamp(DocumentSheetScrollViewer.Offset.X + delta, 0, maximum);
-        DocumentSheetScrollViewer.Offset = new Vector(offset, DocumentSheetScrollViewer.Offset.Y);
-    }
-
-    private void DocumentFormatButton_Click(object? sender, RoutedEventArgs e)
-    {
-        if (sender is not Control { Tag: string command } || DataContext is not MainViewModel viewModel)
-            return;
-
-        if (!viewModel.UseLibreOfficeKit)
-        {
-            WorkbookCellFormatEdit edit = command switch
-            {
-                ".uno:Bold" => new WorkbookCellFormatEdit("", "", ToggleBold: true),
-                ".uno:Italic" => new WorkbookCellFormatEdit("", "", ToggleItalic: true),
-                ".uno:UnderlineSingle" => new WorkbookCellFormatEdit("", "", ToggleUnderline: true),
-                ".uno:Strikeout" => new WorkbookCellFormatEdit("", "", ToggleStrike: true),
-                ".uno:WrapText" => new WorkbookCellFormatEdit("", "", ToggleWrapText: true),
-                ".uno:CommonAlignHorizontalCenter" => new WorkbookCellFormatEdit("", "", HorizontalAlignment: "center"),
-                ".uno:CommonAlignRight" => new WorkbookCellFormatEdit("", "", HorizontalAlignment: "right"),
-                ".uno:AlignTop" => new WorkbookCellFormatEdit("", "", VerticalAlignment: "top"),
-                ".uno:AlignMiddle" => new WorkbookCellFormatEdit("", "", VerticalAlignment: "center"),
-                ".uno:AlignBottom" => new WorkbookCellFormatEdit("", "", VerticalAlignment: "bottom"),
-                _ => new WorkbookCellFormatEdit("", "", HorizontalAlignment: "left")
-            };
-            DocumentViewport.ApplyFormatToSelection(edit);
-            SyncDocumentToolbar(_selectedDocumentCell);
-            return;
-        }
-
-        LibreOfficeSpreadsheet.ExecuteUnoCommand(command);
-    }
-
-    private void DocumentFreezeButton_Click(object? sender, RoutedEventArgs e)
-    {
-        if (sender is not ToggleButton toggle ||
-            DataContext is not MainViewModel { UseLibreOfficeKit: false } viewModel)
-        {
-            return;
-        }
-
-        CaptureNativeColumnWidths(viewModel);
-        viewModel.SetFreezePaneEnabled(
-            toggle.IsChecked == true,
-            DocumentViewport.CurrentGridRow,
-            DocumentViewport.CurrentColumn);
-        ConfigureDocumentViewport(viewModel, force: true);
-        toggle.IsChecked = viewModel.IsFreezePaneActive;
-        DocumentViewport.Focus();
-    }
-
-    private void DocumentFontFamily_SelectionChanged(object? sender, SelectionChangedEventArgs e)
-    {
-        if (_syncingDocumentToolbar || sender is not ComboBox { SelectedItem: string fontFamily })
-            return;
-
-        if (DataContext is MainViewModel { UseLibreOfficeKit: false })
-            DocumentViewport.ApplyFormatToSelection(new WorkbookCellFormatEdit("", "", FontName: fontFamily));
-        else
-            LibreOfficeSpreadsheet.SetFontFamily(fontFamily);
-    }
-
-    private void DocumentFontSize_SelectionChanged(object? sender, SelectionChangedEventArgs e)
-    {
-        if (_syncingDocumentToolbar || sender is not ComboBox { SelectedItem: double fontSize })
-            return;
-
-        if (DataContext is MainViewModel { UseLibreOfficeKit: false })
-            DocumentViewport.ApplyFormatToSelection(new WorkbookCellFormatEdit("", "", FontSize: fontSize));
-        else
-            LibreOfficeSpreadsheet.SetFontSize(fontSize);
-    }
-
-    private void DocumentTextColorApply_Click(object? sender, RoutedEventArgs e)
-        => ApplyDocumentTextColor(new WordFieldColorOption(_currentDocumentTextColor, _currentDocumentTextColor));
-
-    private void DocumentTextColorSwatch_Click(object? sender, RoutedEventArgs e)
-    {
-        if (sender is not Button { DataContext: WordFieldColorOption color })
-            return;
-
-        ApplyDocumentTextColor(color);
-        DocumentTextColorButton.Flyout?.Hide();
-    }
-
-    private void DocumentAutomaticTextColor_Click(object? sender, RoutedEventArgs e)
-    {
-        ApplyDocumentTextColor(new WordFieldColorOption("Automatic", "#000000"), remember: false);
-        DocumentTextColorButton.Flyout?.Hide();
-    }
-
-    private void ApplyDocumentTextColor(WordFieldColorOption color, bool remember = true)
-    {
-        SetCurrentDocumentTextColor(color.Hex);
-        if (DataContext is MainViewModel { UseLibreOfficeKit: false })
-            DocumentViewport.ApplyFormatToSelection(new WorkbookCellFormatEdit("", "", FontColor: color.Hex));
-        else
-            LibreOfficeSpreadsheet.SetFontColor(color.Hex);
-
-        if (remember && DataContext is MainViewModel viewModel)
-            viewModel.RememberSpreadsheetColor(color);
-    }
-
-    private void DocumentFillColorApply_Click(object? sender, RoutedEventArgs e)
-        => ApplyDocumentFillColor(new WordFieldColorOption(_currentDocumentFillColor, _currentDocumentFillColor));
-
-    private void DocumentFillColorSwatch_Click(object? sender, RoutedEventArgs e)
-    {
-        if (sender is not Button { DataContext: WordFieldColorOption color })
-            return;
-
-        ApplyDocumentFillColor(color);
-        DocumentFillColorButton.Flyout?.Hide();
-    }
-
-    private void DocumentNoFill_Click(object? sender, RoutedEventArgs e)
-    {
-        ApplyDocumentFillColor(new WordFieldColorOption("Khong mau", "#FFFFFF"), remember: false);
-        DocumentFillColorButton.Flyout?.Hide();
-    }
-
-    private void ApplyDocumentFillColor(WordFieldColorOption color, bool remember = true)
-    {
-        SetCurrentDocumentFillColor(color.Hex);
-        if (DataContext is MainViewModel { UseLibreOfficeKit: false })
-            DocumentViewport.ApplyFormatToSelection(new WorkbookCellFormatEdit("", "", FillColor: color.Hex));
-        else
-            LibreOfficeSpreadsheet.SetCellBackground(color.Hex);
-
-        if (remember && DataContext is MainViewModel viewModel)
-            viewModel.RememberSpreadsheetColor(color);
-    }
-
-    private void SetCurrentDocumentTextColor(string? hex)
-    {
-        _currentDocumentTextColor = NormalizeColorHex(hex, "#000000");
-        DocumentTextColorStrip.Background = new SolidColorBrush(Color.Parse(_currentDocumentTextColor));
-    }
-
-    private void SetCurrentDocumentFillColor(string? hex)
-    {
-        _currentDocumentFillColor = NormalizeColorHex(hex, "#FFFFFF");
-        DocumentFillColorStrip.Background = new SolidColorBrush(Color.Parse(_currentDocumentFillColor));
-    }
-
-    private static string NormalizeColorHex(string? value, string fallback)
-    {
-        string candidate = (value ?? string.Empty).Trim();
-        if (!candidate.StartsWith('#'))
-            candidate = $"#{candidate}";
-        return Color.TryParse(candidate, out _) ? candidate : fallback;
-    }
-
-    private async void DocumentCopy_Click(object? sender, RoutedEventArgs e)
-        => await DocumentViewport.CopySelectionToClipboardAsync();
-
-    private async void DocumentCut_Click(object? sender, RoutedEventArgs e)
-        => await DocumentViewport.CutSelectionToClipboardAsync();
-
-    private async void DocumentPaste_Click(object? sender, RoutedEventArgs e)
-        => await DocumentViewport.PasteFromClipboardAsync();
-
-    private void DocumentPasteSpecial_Click(object? sender, RoutedEventArgs e)
-        => DocumentViewport.ShowPasteSpecial();
-
-    private void DocumentFontSizeStep_Click(object? sender, RoutedEventArgs e)
-    {
-        if (sender is not Control { Tag: string direction } || _selectedDocumentCell == null)
-            return;
-
-        double delta = direction == "up" ? 1 : -1;
-        double size = Math.Clamp(_selectedDocumentCell.FontSizeValue + delta, 6, 72);
-        DocumentViewport.ApplyFormatToSelection(new WorkbookCellFormatEdit("", "", FontSize: size));
-        SyncDocumentToolbar(_selectedDocumentCell);
-    }
-
-    private void DocumentNumberFormat_SelectionChanged(object? sender, SelectionChangedEventArgs e)
-    {
-        if (_syncingDocumentToolbar || DocumentViewport == null || DataContext is not MainViewModel ||
-            sender is not ComboBox { SelectedItem: ComboBoxItem item } ||
-            item.Tag is not string format)
-        {
-            return;
-        }
-
-        DocumentViewport.ApplyFormatToSelection(new WorkbookCellFormatEdit("", "", NumberFormat: format));
-    }
-
-    private void DocumentNumberButton_Click(object? sender, RoutedEventArgs e)
-    {
-        if (sender is Control { Tag: string format })
-            DocumentViewport.ApplyFormatToSelection(new WorkbookCellFormatEdit("", "", NumberFormat: format));
-    }
-
     private void DocumentFilter_TextChanged(object? sender, TextChangedEventArgs e)
     {
-        if (DocumentViewport != null && sender is TextBox textBox)
-            DocumentViewport.SetRowFilter(textBox.Text);
+        if (sender is TextBox textBox && DataContext is MainViewModel viewModel)
+            viewModel.SetDocumentRowFilter(textBox.Text);
     }
 
-    private void DocumentFormulaBox_KeyDown(object? sender, KeyEventArgs e)
+    private void DocumentRibbonToggle_Click(object? sender, RoutedEventArgs e)
     {
-        if (e.Key == Key.Enter)
-        {
-            _documentCellInput = DocumentFormulaBox.Text ?? string.Empty;
-            if (DataContext is MainViewModel { UseLibreOfficeKit: false } && _selectedDocumentCell != null)
-            {
-                DocumentViewport.ReplaceSelectedCellInput(_documentCellInput);
-                DocumentViewport.EndFormulaBarReferenceMode();
-            }
-            else
-            {
-                LibreOfficeSpreadsheet.ReplaceCurrentCellInput(_documentCellInput);
-            }
-            e.Handled = true;
-        }
-        else if (e.Key == Key.Escape)
-        {
-            DocumentFormulaBox.Text = _documentCellInput;
-            if (DataContext is MainViewModel { UseLibreOfficeKit: false })
-            {
-                DocumentViewport.EndFormulaBarReferenceMode();
-                DocumentViewport.Focus();
-            }
-            else
-                LibreOfficeSpreadsheet.Focus();
-            e.Handled = true;
-        }
+        if (DocumentShell.Ribbon is not { } ribbon)
+            return;
+
+        ribbon.IsMinimized = !ribbon.IsMinimized;
+        DocumentRibbonToggleIcon.RenderTransform = new RotateTransform(
+            ribbon.IsMinimized ? 0 : 180);
+        ToolTip.SetTip(
+            DocumentRibbonToggleButton,
+            ribbon.IsMinimized ? "Mo rong Trang dau" : "Thu gon Trang dau");
+    }
+
+    private void DocumentShell_ActiveWorksheetChanged(object? sender, EventArgs e)
+    {
+        if (DataContext is MainViewModel viewModel)
+            viewModel.SetDocumentEditorActiveSheet(DocumentShell.ActiveWorksheetName);
+    }
+
+    private void DocumentShell_InteractionFailed(
+        object? sender,
+        NeraSpreadSheet.Avalonia.SpreadsheetInteractionFailedEventArgs e)
+    {
+        if (DataContext is MainViewModel viewModel)
+            viewModel.StatusMessage = e.Exception.Message;
     }
 
     private async void MainWindow_KeyDown(object? sender, KeyEventArgs e)
@@ -493,25 +210,8 @@ public partial class MainWindow : Window
         bool recalculate,
         bool documentSession)
     {
-        if (documentSession && viewModel.UseLibreOfficeKit)
-        {
-            try
-            {
-                await LibreOfficeSpreadsheet.SaveAsync();
-                viewModel.RememberDocumentSheet(LibreOfficeSpreadsheet.CurrentPartName);
-                viewModel.RefreshWorkbookAfterExternalEdit();
-                return true;
-            }
-            catch (Exception ex)
-            {
-                viewModel.StatusMessage = $"LibreOfficeKit save error: {ex.Message}";
-                return false;
-            }
-        }
-
-        if (documentSession)
-            DocumentViewport.CommitPendingEdit();
-        CaptureNativeColumnWidths(viewModel);
+        if (documentSession && !DocumentShell.CommitEditor())
+            return false;
         if (!await viewModel.SaveWorkbookAsync())
             return false;
 
@@ -665,6 +365,7 @@ public partial class MainWindow : Window
         if (_attachedViewModel != null)
         {
             _attachedViewModel.SheetGridChanged -= ViewModel_SheetGridChanged;
+            _attachedViewModel.DocumentSpreadsheetSessionChanged -= ViewModel_DocumentSpreadsheetSessionChanged;
         }
 
         _attachedViewModel = DataContext as MainViewModel;
@@ -672,7 +373,35 @@ public partial class MainWindow : Window
             return;
 
         _attachedViewModel.SheetGridChanged += ViewModel_SheetGridChanged;
+        _attachedViewModel.DocumentSpreadsheetSessionChanged += ViewModel_DocumentSpreadsheetSessionChanged;
+        AttachDocumentSpreadsheetSession(_attachedViewModel);
         RebuildSheetGridColumns(_attachedViewModel);
+    }
+
+    private void ViewModel_DocumentSpreadsheetSessionChanged(object? sender, EventArgs e)
+    {
+        if (sender is MainViewModel viewModel)
+            AttachDocumentSpreadsheetSession(viewModel);
+    }
+
+    private void AttachDocumentSpreadsheetSession(MainViewModel viewModel)
+    {
+        if (ReferenceEquals(DocumentShell.Session, viewModel.DocumentSpreadsheetSession))
+            return;
+
+        DocumentShell.Session = viewModel.DocumentSpreadsheetSession;
+        DocumentShell.ActivateWorksheet(viewModel.PreferredDocumentSheet);
+    }
+
+    private async void DocumentShell_SaveRequested(object? sender, EventArgs e)
+    {
+        if (DataContext is MainViewModel viewModel)
+        {
+            await SaveWorkbookSessionAsync(
+                viewModel,
+                recalculate: false,
+                documentSession: true);
+        }
     }
 
     private void ViewModel_SheetGridChanged(object? sender, EventArgs e)
@@ -682,50 +411,22 @@ public partial class MainWindow : Window
 
         int activeTab = MainTabs.SelectedIndex;
         if (activeTab == 0)
-        {
             RebuildGridColumns(MainGrid, viewModel, isReadOnly: true);
-        }
-        else if (activeTab == 1)
-        {
-            ConfigureDocumentViewport(viewModel, force: false);
-        }
     }
 
     private void RebuildSheetGridColumns(MainViewModel viewModel)
     {
         int activeTab = MainTabs.SelectedIndex;
         if (activeTab == 0)
-        {
             RebuildGridColumns(MainGrid, viewModel, isReadOnly: true);
-        }
         else if (activeTab == 1)
-        {
-            ConfigureDocumentViewport(viewModel, force: true);
-        }
+            ConfigureDocumentShell(viewModel);
     }
 
-    private void ConfigureDocumentViewport(MainViewModel viewModel)
+    private void ConfigureDocumentShell(MainViewModel viewModel)
     {
-        ConfigureDocumentViewport(viewModel, force: false);
-    }
-
-    private void ConfigureDocumentViewport(MainViewModel viewModel, bool force)
-    {
-        if (!force &&
-            string.Equals(_configuredDocumentSheetName, viewModel.SelectedSheet, StringComparison.OrdinalIgnoreCase))
-            return;
-
-        IReadOnlyList<double?> widths = Enumerable.Range(0, viewModel.SheetColumnHeaders.Count)
-            .Select(viewModel.GetActiveColumnWidth)
-            .ToList();
-        DocumentViewport.SetSheet(
-            viewModel.SelectedSheet,
-            viewModel.SheetColumnHeaders,
-            viewModel.DocumentSpreadsheetRows,
-            widths,
-            viewModel.GetActiveFreezePane());
-        _configuredDocumentSheetName = viewModel.SelectedSheet;
-        SyncDocumentNavigationControls();
+        AttachDocumentSpreadsheetSession(viewModel);
+        DocumentShell.ActivateWorksheet(viewModel.PreferredDocumentSheet);
     }
 
     private void RebuildGridColumns(DataGrid grid, MainViewModel viewModel, bool isReadOnly)
@@ -885,195 +586,6 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
-    private void DocumentViewport_ActiveCellChanged(
-        object? sender,
-        VirtualSpreadsheetActiveCellChangedEventArgs e)
-    {
-        _selectedDocumentCell = e.Cell;
-        DocumentCellReferenceBox.Text = e.CellReference;
-        _documentCellInput = _selectedDocumentCell.Input;
-        if (!DocumentFormulaBox.IsFocused)
-        {
-            _syncingDocumentFormula = true;
-            DocumentFormulaBox.Text = _documentCellInput;
-            _syncingDocumentFormula = false;
-        }
-        SyncDocumentToolbar(_selectedDocumentCell);
-    }
-
-    private void DocumentViewport_FormulaReferencePointed(
-        object? sender,
-        VirtualSpreadsheetFormulaReferenceEventArgs e)
-    {
-        _syncingDocumentFormula = true;
-        DocumentFormulaBox.Text = e.Formula;
-        _syncingDocumentFormula = false;
-        if (DocumentFormulaBox.IsFocused)
-        {
-            DocumentFormulaBox.CaretIndex = Math.Min(e.CaretIndex, DocumentFormulaBox.Text?.Length ?? 0);
-            DocumentFormulaBox.SelectionStart = DocumentFormulaBox.CaretIndex;
-            DocumentFormulaBox.SelectionEnd = DocumentFormulaBox.CaretIndex;
-            DocumentFormulaBox.Focus();
-        }
-    }
-
-    private void DocumentViewport_ColumnWidthsChanged(object? sender, EventArgs e)
-    {
-        if (DataContext is MainViewModel viewModel)
-            viewModel.UpdateNativeColumnWidths(DocumentViewport.GetColumnWidths());
-        SyncDocumentNavigationControls();
-    }
-
-    private void DocumentViewport_HorizontalScrollChanged(object? sender, EventArgs e)
-        => SyncDocumentNavigationControls();
-
-    private void DocumentViewport_ZoomChanged(object? sender, EventArgs e)
-        => SyncDocumentNavigationControls();
-
-    private void DocumentViewport_SizeChanged(object? sender, SizeChangedEventArgs e)
-        => SyncDocumentNavigationControls();
-
-    private void DocumentHorizontalScrollBar_ValueChanged(
-        object? sender,
-        RangeBaseValueChangedEventArgs e)
-    {
-        if (!_syncingDocumentHorizontalScroll)
-            DocumentViewport.SetHorizontalOffset(e.NewValue);
-    }
-
-    private void MainGrid_PointerWheelChanged(object? sender, PointerWheelEventArgs e)
-    {
-        if (!e.KeyModifiers.HasFlag(KeyModifiers.Control) &&
-            !e.KeyModifiers.HasFlag(KeyModifiers.Meta))
-        {
-            return;
-        }
-
-        SetMainZoom(_mainZoomPercent + (e.Delta.Y >= 0 ? 10 : -10));
-        e.Handled = true;
-    }
-
-    private void SetMainZoom(double percent)
-    {
-        double requested = Math.Clamp(Math.Round(percent / 10) * 10, 50, 200);
-        _mainZoomPercent = requested;
-        double factor = requested / 100;
-        MainGridZoomHost.LayoutTransform = new ScaleTransform(factor, factor);
-
-    }
-
-    private void SyncDocumentNavigationControls()
-    {
-        _syncingDocumentHorizontalScroll = true;
-        try
-        {
-            double maximum = DocumentViewport.HorizontalMaximum;
-            DocumentHorizontalScrollBar.Maximum = maximum;
-            DocumentHorizontalScrollBar.ViewportSize = DocumentViewport.HorizontalViewportSize;
-            DocumentHorizontalScrollBar.LargeChange = Math.Max(48, DocumentViewport.HorizontalViewportSize * 0.9);
-            DocumentHorizontalScrollBar.Value = Math.Clamp(DocumentViewport.HorizontalOffset, 0, maximum);
-            DocumentHorizontalScrollBar.IsEnabled = maximum > 0;
-
-        }
-        finally
-        {
-            _syncingDocumentHorizontalScroll = false;
-        }
-    }
-
-    private void DocumentViewport_ColumnExpansionRequested(
-        object? sender,
-        VirtualSpreadsheetColumnExpansionEventArgs e)
-    {
-        if (DataContext is MainViewModel viewModel)
-            viewModel.EnsureNativeColumnCount(e.RequiredColumnCount);
-    }
-
-    private void DocumentViewport_GridExpansionRequested(
-        object? sender,
-        VirtualSpreadsheetGridExpansionEventArgs e)
-    {
-        if (DataContext is MainViewModel viewModel)
-            viewModel.EnsureNativeGridSize(e.RequiredRowCount, e.RequiredColumnCount);
-    }
-
-    private void DocumentViewport_CellFormatPasteRequested(
-        object? sender,
-        VirtualSpreadsheetCellFormatEventArgs e)
-    {
-        if (DataContext is MainViewModel viewModel)
-            viewModel.ApplyNativeCellFormatSnapshot(e.Cell, e.Format);
-    }
-
-    private void DocumentViewport_BatchEditStarted(object? sender, EventArgs e)
-    {
-        if (DataContext is MainViewModel viewModel)
-            viewModel.BeginNativeBatchEdit();
-    }
-
-    private void DocumentViewport_BatchEditCompleted(object? sender, EventArgs e)
-    {
-        if (DataContext is MainViewModel viewModel)
-            viewModel.EndNativeBatchEdit();
-    }
-
-    private void DocumentFormulaBox_GotFocus(object? sender, RoutedEventArgs e)
-    {
-        if (DataContext is MainViewModel { UseLibreOfficeKit: false })
-            DocumentViewport.BeginFormulaBarReferenceMode(DocumentFormulaBox.Text ?? string.Empty);
-    }
-
-    private void DocumentFormulaBox_TextChanged(object? sender, TextChangedEventArgs e)
-    {
-        if (_syncingDocumentFormula || !DocumentFormulaBox.IsFocused ||
-            DataContext is not MainViewModel { UseLibreOfficeKit: false })
-        {
-            return;
-        }
-
-        DocumentViewport.BeginFormulaBarReferenceMode(DocumentFormulaBox.Text ?? string.Empty);
-    }
-
-    private void SyncDocumentToolbar(SpreadsheetCellViewModel? cell)
-    {
-        if (cell == null || DataContext is not MainViewModel viewModel)
-            return;
-
-        _syncingDocumentToolbar = true;
-        try
-        {
-            DocumentFontFamilyCombo.SelectedItem = viewModel.SpreadsheetFontFamilies
-                .FirstOrDefault(value => value.Equals(cell.FontFamilyName, StringComparison.OrdinalIgnoreCase));
-            DocumentFontSizeCombo.SelectedItem = viewModel.SpreadsheetFontSizes
-                .OrderBy(value => Math.Abs(value - cell.FontSizeValue))
-                .FirstOrDefault();
-            SetCurrentDocumentTextColor(cell.ForegroundColor);
-            SetCurrentDocumentFillColor(cell.BackgroundColor);
-            DocumentBoldButton.IsChecked = cell.Format.Bold;
-            DocumentItalicButton.IsChecked = cell.Format.Italic;
-            DocumentUnderlineButton.IsChecked = cell.Format.Underline;
-            DocumentStrikeButton.IsChecked = cell.Format.Strike;
-            DocumentWrapButton.IsChecked = cell.Format.WrapText;
-            DocumentNumberFormatCombo.SelectedItem = DocumentNumberFormatCombo.Items
-                .OfType<ComboBoxItem>()
-                .FirstOrDefault(item => string.Equals(
-                    item.Tag as string,
-                    cell.Format.NumberFormat ?? "General",
-                    StringComparison.OrdinalIgnoreCase));
-        }
-        finally
-        {
-            _syncingDocumentToolbar = false;
-        }
-    }
-
-    private void CaptureNativeColumnWidths(MainViewModel viewModel)
-    {
-        if (viewModel.UseLibreOfficeKit)
-            return;
-        viewModel.UpdateNativeColumnWidths(DocumentViewport.GetColumnWidths());
-    }
-
     private void MainGrid_CellPointerPressed(object? sender, DataGridCellPointerPressedEventArgs e)
     {
         int columnIndex = e.Column.DisplayIndex - 1;
@@ -1224,6 +736,26 @@ public partial class MainWindow : Window
         Dispatcher.UIThread.Post(grid.InvalidateMeasure, DispatcherPriority.Background);
     }
 
+    private void MainGrid_PointerWheelChanged(object? sender, PointerWheelEventArgs e)
+    {
+        if (!e.KeyModifiers.HasFlag(KeyModifiers.Control) &&
+            !e.KeyModifiers.HasFlag(KeyModifiers.Meta))
+        {
+            return;
+        }
+
+        SetMainZoom(_mainZoomPercent + (e.Delta.Y >= 0 ? 10 : -10));
+        e.Handled = true;
+    }
+
+    private void SetMainZoom(double percent)
+    {
+        double requested = Math.Clamp(Math.Round(percent / 10) * 10, 50, 200);
+        _mainZoomPercent = requested;
+        double factor = requested / 100;
+        MainGridZoomHost.LayoutTransform = new ScaleTransform(factor, factor);
+    }
+
     private async void MainTabs_SelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
         int current = MainTabs.SelectedIndex;
@@ -1235,8 +767,9 @@ public partial class MainWindow : Window
 
         if (_previousTabIndex == 1 && current != 1)
         {
-            DocumentViewport.PrepareForSheetChange();
-            CaptureNativeColumnWidths(viewModel);
+            DocumentShell.CommitEditor();
+            DocumentShell.RememberCurrentView();
+            viewModel.SetDocumentEditorActiveSheet(DocumentShell.ActiveWorksheetName);
             if (current == 0)
             {
                 viewModel.RestoreMainSheetAfterDocument();
@@ -1247,21 +780,11 @@ public partial class MainWindow : Window
         if (current == 1 && _previousTabIndex != 1)
         {
             CaptureMainGridState(viewModel);
-            DocumentViewport.PrepareForSheetChange();
             await viewModel.PrepareDocumentTabAsync();
             if (MainTabs.SelectedIndex != 1)
                 return;
             viewModel.EnterDocumentTab();
-            viewModel.SetDocumentEditorActiveSheet(viewModel.PreferredDocumentSheet);
-            if (viewModel.UseLibreOfficeKit)
-            {
-                LibreOfficeSpreadsheet.PreferredSheetName = viewModel.PreferredDocumentSheet;
-                LibreOfficeSpreadsheet.SelectSheet(viewModel.PreferredDocumentSheet);
-            }
-            else
-            {
-                ConfigureDocumentViewport(viewModel, force: false);
-            }
+            ConfigureDocumentShell(viewModel);
         }
 
         if (current == 2 && _previousTabIndex != 2)
@@ -1429,48 +952,6 @@ public partial class MainWindow : Window
         WordDocumentOption document = viewModel.WordDocuments[next];
         SelectWordDocument(picker, viewModel, document);
         e.Handled = true;
-    }
-
-    private void LibreOfficeSpreadsheet_SessionOpened(
-        object? sender,
-        LibreOfficeKitSessionEventArgs e)
-    {
-        if (DataContext is MainViewModel viewModel)
-        {
-            viewModel.SetLibreOfficeKitSessionReady(e.ActiveSheetName);
-            string? target = viewModel.PreferredDocumentSheet;
-            LibreOfficeSpreadsheet.PreferredSheetName = target;
-            LibreOfficeSpreadsheet.SelectSheet(target);
-            viewModel.SetDocumentEditorActiveSheet(LibreOfficeSpreadsheet.CurrentPartName);
-        }
-    }
-
-    private void LibreOfficeSpreadsheet_ActiveSheetChanged(
-        object? sender,
-        LibreOfficeKitActiveSheetChangedEventArgs e)
-    {
-        if (DataContext is MainViewModel viewModel)
-            viewModel.SetDocumentEditorActiveSheet(e.ActiveSheetName);
-    }
-
-    private void LibreOfficeSpreadsheet_ActiveCellChanged(
-        object? sender,
-        LibreOfficeKitActiveCellChangedEventArgs e)
-    {
-        DocumentCellReferenceBox.Text = string.IsNullOrWhiteSpace(e.CellReference)
-            ? "-"
-            : e.CellReference;
-        _documentCellInput = e.Input;
-        if (!DocumentFormulaBox.IsFocused)
-            DocumentFormulaBox.Text = e.Input;
-    }
-
-    private void LibreOfficeSpreadsheet_SessionFailed(
-        object? sender,
-        LibreOfficeKitSessionFailedEventArgs e)
-    {
-        if (DataContext is MainViewModel viewModel)
-            viewModel.UseNativeSpreadsheetEditor(e.Message);
     }
 
     private int GetCurrentSpreadsheetColumnIndex()

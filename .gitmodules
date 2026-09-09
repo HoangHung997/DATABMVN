@@ -1,0 +1,4 @@
+[submodule "vendor/NeraSpreadSheet"]
+	path = vendor/NeraSpreadSheet
+	url = https://github.com/HoangHung997/NeraSpreadSheet.git
+	branch = feature/avalonia-001-host
