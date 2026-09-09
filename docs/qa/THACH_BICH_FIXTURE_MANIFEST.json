@@ -1,0 +1,34 @@
+{
+  "repository": "HoangHung997/DATABMVN",
+  "qa_branch": "qa/ux-thach-bich-20260909",
+  "app_baseline_commit": "ef87c150901d828fe0cf6950d6d09d4d53894fb5",
+  "nera_submodule_commit": "f890ae2610e0e08175e45ea1b0d8bb7650a24754",
+  "binary_upload_status": "PENDING_NOT_UPLOADED",
+  "originals_modified": false,
+  "fixtures": [
+    {
+      "filename": "2. ho so khao sat.docx",
+      "size_bytes": 166604,
+      "sha256": "34d14b4b00ba1705893f4381f3444314c41286141ebc99b3de158945595325e4",
+      "git_blob_sha1": "5abaa294e0d9ff66c4fca6dc49e6b81b0ecbdf05",
+      "intended_repository_path": "tests/fixtures/thach-bich/2. ho so khao sat.docx",
+      "remote_status": "not_uploaded"
+    },
+    {
+      "filename": "3. PA thi công RPBMVN .doc",
+      "size_bytes": 290304,
+      "sha256": "953efdfba3ef712e8c09ed7eebf88ce973b723889a67e6d1572232e0ddadfde4",
+      "git_blob_sha1": "3575859030dd7237b207eec4351cc80855d47300",
+      "intended_repository_path": "tests/fixtures/thach-bich/3. PA thi công RPBMVN .doc",
+      "remote_status": "not_uploaded"
+    },
+    {
+      "filename": "Excel_CV_ThachBich.dlda",
+      "size_bytes": 2737321,
+      "sha256": "95606ef926c0263928bef1c9c78105b5d163cba756452b1cc691233963188cc6",
+      "git_blob_sha1": "3de73f9db4848c0c224e787c03e94280f60fbcee",
+      "intended_repository_path": "tests/fixtures/thach-bich/Excel_CV_ThachBich.dlda",
+      "remote_status": "not_uploaded"
+    }
+  ]
+}
